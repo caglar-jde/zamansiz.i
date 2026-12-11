@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Kintsugi — Video Referans Panosu",
+  "description": "İçimdeki Kasvet tarzında dikey felsefe ve hayat dersi videosu için Kintsugi temalı 5 sahnelik referans görsel seti, animatik önizleme ve seslendirme metni.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

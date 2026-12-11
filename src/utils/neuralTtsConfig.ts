@@ -1,14 +1,13 @@
 /**
  * Unlimited Free Neural TTS configuration & safe text sanitizer.
  *
- * Uses Microsoft's rock-solid V2 Multilingual Neural male voices
- * (`en-AU-WilliamMultilingualNeural` for crisp punchy Reels energy matching
- * Puck, `en-US-BrianMultilingualNeural` for warm deep storytelling, and
- * `it-IT-GiuseppeMultilingualNeural` for expressive modern cadence) —
- * completely replacing the stiffer legacy `tr-TR-AhmetNeural` voice.
+ * For Turkish scripts (`tr` / `bilingual`), uses EXCLUSIVELY 100% native
+ * Istanbul Turkish neural voices (`tr-TR-AhmetNeural` for male and
+ * `tr-TR-EmelNeural` for female) — ZERO English or foreign accents.
  *
- * Note: V2 MultilingualNeural voices auto-detect Turkish/English from UTF-8 text
- * and require default pitch (`+0Hz`) with `rate` adjustments for zero stream drops.
+ * For English scripts (`en`), uses Microsoft's natural conversational US voices
+ * (`en-US-AndrewMultilingualNeural`, `en-US-BrianMultilingualNeural`,
+ * `en-US-AvaMultilingualNeural`, `en-US-EmmaMultilingualNeural`).
  */
 
 export type VoiceEngineMode = 'auto' | 'neural_free' | 'gemini_only';
@@ -23,140 +22,263 @@ export interface NeuralVoiceProfile {
 }
 
 const TURKISH_NEURAL_PROFILES: Record<string, NeuralVoiceProfile> = {
-  studio_clear: {
-    voice: 'en-AU-WilliamMultilingualNeural',
-    fallbackVoice: 'en-US-BrianMultilingualNeural',
+  // 100% Native Istanbul Turkish voices only (zero foreign accent)
+  enceladus_intimate: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-4%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  orus_deep: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-6%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  algenib_night: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-8%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  iapetus_modern: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
     rate: '+2%',
-    labelTr: 'William Studio · Net & Duru',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  schedar_wise: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-5%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  achird_warm: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '+0%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
+  },
+  aoede_poetic: {
+    voice: 'tr-TR-EmelNeural',
+    fallbackVoice: 'tr-TR-EmelNeural',
+    rate: '-4%',
+    labelTr: 'Doğal Türkçe Yedek · Emel',
+  },
+  sulafat_clear: {
+    voice: 'tr-TR-EmelNeural',
+    fallbackVoice: 'tr-TR-EmelNeural',
+    rate: '-1%',
+    labelTr: 'Doğal Türkçe Yedek · Emel',
+  },
+  neural_native_tr: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-2%',
+    labelTr: 'Doğal Türkçe · Ahmet (Sınırsız)',
+  },
+  neural_native_emel: {
+    voice: 'tr-TR-EmelNeural',
+    fallbackVoice: 'tr-TR-EmelNeural',
+    rate: '-3%',
+    labelTr: 'Doğal Türkçe · Emel (Sınırsız)',
+  },
+
+  // Backwards-compatible aliases for previously saved projects
+  studio_clear: {
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-2%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   neural_reels_punchy: {
-    voice: 'en-AU-WilliamMultilingualNeural',
-    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
-    rate: '+8%',
-    labelTr: 'William Neural · Vurucu Reels',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '+3%',
+    labelTr: 'Doğal Türkçe · Ahmet',
   },
   neural_deep_story: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-2%',
-    labelTr: 'Brian Neural · Derin Hikâyeci',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-6%',
+    labelTr: 'Doğal Türkçe · Ahmet',
   },
   punchy_modern: {
-    voice: 'en-AU-WilliamMultilingualNeural',
-    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
-    rate: '+9%',
-    labelTr: 'William Neural · Vurucu Reels',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '+3%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   puck: {
-    voice: 'en-AU-WilliamMultilingualNeural',
-    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
-    rate: '+6%',
-    labelTr: 'William Neural · Akıcı & Net',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '+1%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   charon: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-4%',
-    labelTr: 'Brian Neural · Derin Bariton',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-6%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   fenrir: {
-    voice: 'it-IT-GiuseppeMultilingualNeural',
-    fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+2%',
-    labelTr: 'Giuseppe Neural · Tok Belgesel',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-4%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   night_whisper: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
     rate: '-8%',
-    labelTr: 'Brian Neural · Gece Monoloğu',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   stoic_firm: {
-    voice: 'en-AU-WilliamMultilingualNeural',
-    fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+4%',
-    labelTr: 'William Neural · Sert Stoacı',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-2%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
   poetic_melancholy: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
-    rate: '-6%',
-    labelTr: 'Brian Neural · Şiirsel İçsel',
+    voice: 'tr-TR-EmelNeural',
+    fallbackVoice: 'tr-TR-EmelNeural',
+    rate: '-4%',
+    labelTr: 'Doğal Türkçe Yedek · Emel',
   },
   wise_mentor: {
-    voice: 'it-IT-GiuseppeMultilingualNeural',
-    fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+0%',
-    labelTr: 'Giuseppe Neural · Sakin Bilge',
+    voice: 'tr-TR-AhmetNeural',
+    fallbackVoice: 'tr-TR-AhmetNeural',
+    rate: '-4%',
+    labelTr: 'Doğal Türkçe Yedek · Ahmet',
   },
 };
 
 const ENGLISH_NEURAL_PROFILES: Record<string, NeuralVoiceProfile> = {
-  studio_clear: {
-    voice: 'en-AU-WilliamMultilingualNeural',
+  enceladus_intimate: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Andrew Neural · Warm Storyteller',
+  },
+  orus_deep: {
+    voice: 'en-US-BrianMultilingualNeural',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-4%',
+    labelTr: 'Brian Neural · Deep & Grounded',
+  },
+  algenib_night: {
+    voice: 'en-US-BrianMultilingualNeural',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-7%',
+    labelTr: 'Brian Neural · Late-Night Voice',
+  },
+  iapetus_modern: {
+    voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
     rate: '+2%',
-    labelTr: 'William Studio · Crystal Clear',
+    labelTr: 'Andrew Neural · Natural Modern',
+  },
+  schedar_wise: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Andrew Neural · Calm Wise Voice',
+  },
+  achird_warm: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '+0%',
+    labelTr: 'Andrew Neural · Warm Conversational',
+  },
+  aoede_poetic: {
+    voice: 'en-US-AvaMultilingualNeural',
+    fallbackVoice: 'en-US-EmmaMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Ava Neural · Poetic Female',
+  },
+  sulafat_clear: {
+    voice: 'en-US-EmmaMultilingualNeural',
+    fallbackVoice: 'en-US-AvaMultilingualNeural',
+    rate: '-1%',
+    labelTr: 'Emma Neural · Warm & Clear Female',
+  },
+  neural_native_tr: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-1%',
+    labelTr: 'Andrew Neural · Unlimited',
+  },
+  neural_native_emel: {
+    voice: 'en-US-AvaMultilingualNeural',
+    fallbackVoice: 'en-US-EmmaMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Ava Neural · Unlimited',
+  },
+  studio_clear: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-1%',
+    labelTr: 'Andrew Neural · Crystal Clear',
   },
   neural_reels_punchy: {
-    voice: 'en-AU-WilliamMultilingualNeural',
+    voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+8%',
-    labelTr: 'William Neural · Punchy Reels',
+    rate: '+4%',
+    labelTr: 'Andrew Neural · Punchy Reels',
   },
   neural_deep_story: {
     voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-3%',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-4%',
     labelTr: 'Brian Neural · Deep Storyteller',
   },
   punchy_modern: {
-    voice: 'en-AU-WilliamMultilingualNeural',
+    voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+9%',
-    labelTr: 'William Neural · Punchy Reels',
+    rate: '+4%',
+    labelTr: 'Andrew Neural · Punchy Reels',
   },
   puck: {
-    voice: 'en-AU-WilliamMultilingualNeural',
+    voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+6%',
-    labelTr: 'William Neural · Crisp Storyteller',
+    rate: '+2%',
+    labelTr: 'Andrew Neural · Crisp Storyteller',
   },
   charon: {
     voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-4%',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-5%',
     labelTr: 'Brian Neural · Deep Baritone',
   },
   fenrir: {
     voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-1%',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-2%',
     labelTr: 'Brian Neural · Documentary',
   },
   night_whisper: {
     voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
     rate: '-8%',
     labelTr: 'Brian Neural · Late-Night Monologue',
   },
   stoic_firm: {
-    voice: 'en-AU-WilliamMultilingualNeural',
+    voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
-    rate: '+3%',
-    labelTr: 'William Neural · Firm Stoic',
+    rate: '+1%',
+    labelTr: 'Andrew Neural · Firm Stoic',
   },
   poetic_melancholy: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-6%',
-    labelTr: 'Brian Neural · Poetic Melancholy',
+    voice: 'en-US-AvaMultilingualNeural',
+    fallbackVoice: 'en-US-EmmaMultilingualNeural',
+    rate: '-4%',
+    labelTr: 'Ava Neural · Poetic Melancholy',
   },
   wise_mentor: {
-    voice: 'en-US-BrianMultilingualNeural',
-    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
-    rate: '-2%',
-    labelTr: 'Brian Neural · Wise Philosopher',
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Andrew Neural · Wise Philosopher',
   },
 };
 
@@ -194,12 +316,15 @@ export function resolveNeuralVoiceProfile(params: {
     return table[params.presetId];
   }
 
-  // Fallback by Gemini base voice name — defaults to studio_clear crystal clarity
   const voiceKey = (params.voiceName ?? '').toLowerCase();
-  if (voiceKey === 'kore' || voiceKey === 'zephyr') return table.studio_clear;
-  if (voiceKey === 'fenrir') return table.fenrir;
-  if (voiceKey === 'charon') return table.charon;
-  return table.studio_clear;
+  if (voiceKey === 'aoede') return table.aoede_poetic;
+  if (voiceKey === 'sulafat') return table.sulafat_clear;
+  if (voiceKey === 'orus') return table.orus_deep;
+  if (voiceKey === 'algenib' || voiceKey === 'charon') return table.algenib_night;
+  if (voiceKey === 'iapetus' || voiceKey === 'puck') return table.iapetus_modern;
+  if (voiceKey === 'schedar' || voiceKey === 'fenrir') return table.schedar_wise;
+  if (voiceKey === 'achird') return table.achird_warm;
+  return table.enceladus_intimate;
 }
 
 /**
@@ -223,6 +348,6 @@ export function sanitizeNeuralTtsText(raw: string): string {
 export function adjustRateForFinalWhisper(rate: string): string {
   const match = /^([+-]?\d+)%$/.exec((rate ?? '').trim());
   const basePct = match ? Number(match[1]) : 0;
-  const slowed = Math.max(-22, Math.min(-8, basePct - 12));
+  const slowed = Math.max(-22, Math.min(-9, basePct - 11));
   return `${slowed >= 0 ? '+' : ''}${slowed}%`;
 }

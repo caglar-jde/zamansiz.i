@@ -29,6 +29,11 @@ import {
   type VisualDensity,
 } from './sketchRenderer';
 import type {SceneMood, SceneSetting} from './sceneVisuals';
+import {
+  buildWordTimingsFromAudioBuffer,
+  resolveSyncedSubtitleState,
+  type AudioSyncedWordTimeline,
+} from './subtitleTiming';
 
 export interface ExportSceneInput {
   id: number;
@@ -127,45 +132,30 @@ function wrapWordsIntoLines(
 
 /**
  * Splits long spoken voiceover text into balanced 1–2 line subtitle chunks
- * weighted by word count so spoken karaoke stays large and crisp inside phone safe zones.
+ * weighted by syllable/punctuation timing (or real decoded audio waveform timings)
+ * so spoken karaoke stays large, crisp, and locked to the narrator inside phone safe zones.
  */
 export function getActiveSubtitleChunk(
   text: string,
   progress: number,
   maxWordsPerChunk = 10,
+  audioOptions?: {
+    audioTimeline?: AudioSyncedWordTimeline | null;
+    audioElapsedSec?: number;
+  },
 ): {chunkText: string; chunkProgress: number; chunkStartIndex: number} {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    return {chunkText: '', chunkProgress: 0, chunkStartIndex: 0};
-  }
-  if (words.length <= maxWordsPerChunk) {
-    return {chunkText: words.join(' '), chunkProgress: progress, chunkStartIndex: 0};
-  }
-
-  const chunkCount = Math.ceil(words.length / maxWordsPerChunk);
-  const perChunk = Math.ceil(words.length / chunkCount);
-  const chunks: string[][] = [];
-  for (let i = 0; i < words.length; i += perChunk) {
-    chunks.push(words.slice(i, i + perChunk));
-  }
-
-  const clamped = Math.max(0, Math.min(0.9999, progress));
-  const totalWordPos = clamped * words.length;
-  let running = 0;
-  for (let c = 0; c < chunks.length; c++) {
-    const len = chunks[c].length;
-    if (totalWordPos < running + len || c === chunks.length - 1) {
-      const localProgress = Math.max(0, Math.min(1, (totalWordPos - running) / len));
-      return {
-        chunkText: chunks[c].join(' '),
-        chunkProgress: localProgress,
-        chunkStartIndex: running,
-      };
-    }
-    running += len;
-  }
-
-  return {chunkText: words.join(' '), chunkProgress: progress, chunkStartIndex: 0};
+  const state = resolveSyncedSubtitleState({
+    text,
+    progress,
+    maxWordsPerChunk,
+    audioTimeline: audioOptions?.audioTimeline,
+    audioElapsedSec: audioOptions?.audioElapsedSec,
+  });
+  return {
+    chunkText: state.words.join(' '),
+    chunkProgress: state.chunkProgress,
+    chunkStartIndex: state.chunkStartIndex,
+  };
 }
 
 export interface ActiveSubtitleState {
@@ -177,27 +167,25 @@ export interface ActiveSubtitleState {
 
 /**
  * Resolves the active 1-2 line chunk and progressive word index for synchronized narration/caption display.
+ * When `audioTimeline` + `audioElapsedSec` are provided, word highlighting locks directly to the
+ * real decoded audio waveform onset, internal breath pauses, and speech offset.
  */
 export function getActiveSubtitleState(
   text: string,
   progress: number,
   maxWordsPerChunk = 10,
+  audioOptions?: {
+    audioTimeline?: AudioSyncedWordTimeline | null;
+    audioElapsedSec?: number;
+  },
 ): ActiveSubtitleState {
-  const {chunkText, chunkProgress, chunkStartIndex} = getActiveSubtitleChunk(
+  return resolveSyncedSubtitleState({
     text,
     progress,
     maxWordsPerChunk,
-  );
-  const words = chunkText.split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    return {words: [], activeWordIndex: -1, chunkProgress: 0, chunkStartIndex: 0};
-  }
-  const clamped = Math.max(0, Math.min(0.9999, chunkProgress));
-  const activeWordIndex = Math.min(
-    words.length - 1,
-    Math.max(0, Math.floor(clamped * words.length)),
-  );
-  return {words, activeWordIndex, chunkProgress, chunkStartIndex};
+    audioTimeline: audioOptions?.audioTimeline,
+    audioElapsedSec: audioOptions?.audioElapsedSec,
+  });
 }
 
 /**
@@ -213,6 +201,8 @@ function drawSyncedGoldSubtitleBlock(options: {
   lineHeight: number;
   font: string;
   speechProgress: number;
+  audioElapsedSec?: number;
+  audioTimeline?: AudioSyncedWordTimeline | null;
   sceneElapsed: number;
   isDarkBg: boolean;
   maxLines?: number;
@@ -226,6 +216,8 @@ function drawSyncedGoldSubtitleBlock(options: {
     lineHeight,
     font,
     speechProgress,
+    audioElapsedSec,
+    audioTimeline,
     sceneElapsed,
     isDarkBg,
     maxLines = 3,
@@ -238,6 +230,7 @@ function drawSyncedGoldSubtitleBlock(options: {
     trimmed,
     speechProgress,
     10,
+    {audioTimeline, audioElapsedSec},
   );
   const chunkText = chunkWords.join(' ');
   if (!chunkText) return 0;
@@ -480,6 +473,17 @@ export async function exportVerticalMp4Video(
             ),
           )
         : scenes.map(() => null);
+
+    // Precompute waveform-locked word timelines for every scene with audio so
+    // exported captions & gold highlights stay 1:1 synced even on slow/paused delivery.
+    const sceneWordTimings: Array<AudioSyncedWordTimeline | null> = scenes.map(
+      (scene, idx) => {
+        const buf = sceneBuffers[idx];
+        const syncedText = (scene.voiceover && scene.voiceover.trim()) || scene.caption;
+        if (!buf || !syncedText.trim()) return null;
+        return buildWordTimingsFromAudioBuffer(syncedText, buf);
+      },
+    );
 
     const ownBuffer =
       voiceMode === 'own' && ownAudioUrl
@@ -867,6 +871,10 @@ export async function exportVerticalMp4Video(
 
         const syncedNarrationText =
           (scene.voiceover && scene.voiceover.trim()) || scene.caption;
+        const sceneWordTimeline = sceneWordTimings[segment.sceneIndex] ?? null;
+        const audioElapsedSec = sceneAudioBuf
+          ? Math.max(0, segmentElapsedSec - 0.25)
+          : undefined;
         const headlineY = Math.max(200, chapterBottomY + 24);
         const usedH = drawSyncedGoldSubtitleBlock({
           ctx: canvasCtx,
@@ -877,6 +885,8 @@ export async function exportVerticalMp4Video(
           lineHeight: 50,
           font: '700 38px "Fraunces", Georgia, serif',
           speechProgress,
+          audioElapsedSec,
+          audioTimeline: sceneWordTimeline,
           sceneElapsed: segmentElapsedSec,
           isDarkBg: isDarkTheme,
           maxLines: 3,

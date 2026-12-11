@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildFinalWhisperStylePrompt,
+  buildGeminiDirectorPrompt,
   buildNaturalFlowFinalWhisperPrompt,
   buildPronunciationStyleHint,
   buildPureWhisperTailStylePrompt,
+  containsForeignPronunciationTerm,
   getStaleVoiceSceneIds,
   normalizeSpeechPronunciation,
   prepareFinalWhisperSpeechText,
@@ -188,6 +190,29 @@ test('buildNaturalFlowFinalWhisperPrompt directs single-breath organic whisper a
   const tailPrompt = buildPureWhisperTailStylePrompt('Warm baritone', 'tr', 'yok');
   assert.ok(tailPrompt.toLowerCase().includes('whisper'));
 });
+
+test('containsForeignPronunciationTerm detects foreign nouns without false positives on pure Turkish', () => {
+  assert.equal(containsForeignPronunciationTerm('Günün sonunda herkes gitti, sessizce yok olmaktır o.'), false);
+  assert.equal(containsForeignPronunciationTerm("Seneca'nın dediği gibi zaman en değerli hazinedir."), true);
+  assert.equal(containsForeignPronunciationTerm('Carl Jung gölge arketipinden söz eder.'), true);
+});
+
+test('buildGeminiDirectorPrompt embeds native [whispering] tag without crisp-diction override', () => {
+  const prompt = buildGeminiDirectorPrompt({
+    textPayload: 'Günün sonunda herkes gitti, sessizce yok olmaktır o.',
+    style: 'Warm intimate Turkish storyteller',
+    language: 'tr',
+    whisperSplit: {
+      leadText: 'Günün sonunda herkes gitti, sessizce',
+      whisperText: 'yok olmaktır o.',
+    },
+  });
+  assert.ok(prompt.includes('### DIRECTOR NOTES'));
+  assert.ok(prompt.includes('### TRANSCRIPT'));
+  assert.ok(prompt.includes('Günün sonunda herkes gitti, sessizce [whispering] yok olmaktır o.'));
+  assert.ok(!prompt.includes('crisp studio diction'));
+});
+
 
 
 

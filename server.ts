@@ -36,20 +36,37 @@ import {
 } from './src/utils/neuralTtsConfig.ts';
 import {
   buildFinalWhisperStylePrompt,
+  buildGeminiDirectorPrompt,
   buildNaturalFlowFinalWhisperPrompt,
   buildPronunciationStyleHint,
   buildPureWhisperTailStylePrompt,
+  containsForeignPronunciationTerm,
   normalizeSpeechPronunciation,
   prepareFinalWhisperSpeechText,
   splitFinalWhisperClause,
   type SpeechLanguage,
 } from './src/utils/pronunciationNormalizer.ts';
+import {
+  float32ToInt16Buffer,
+  int16BufferToFloat32,
+  spliceLeadAndNaturalWhisperPcm,
+  synthesizeNaturalWhisperPcm,
+} from './src/utils/whisperDsp.ts';
 import {sanitizeAlternativeTitles} from './src/utils/trendingTitles.ts';
 import {
   buildBatchedTtsScript,
   ensureWavBuffer,
   splitWavIntoScenes,
 } from './src/utils/wavSplitter.ts';
+import {
+  applyGeminiTtsExhaustedToState,
+  applyGeminiTtsSuccessToState,
+  computeTtsQuotaSnapshot,
+  createEmptyQuotaState,
+  normalizeQuotaStateForNow,
+  type PersistedTtsQuotaState,
+  type TtsQuotaSnapshot,
+} from './src/utils/ttsQuotaTracker.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -58,6 +75,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const DISK_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-tts-cache');
+const TTS_QUOTA_STATE_PATH = path.join(DISK_CACHE_DIR, 'tts-quota-state-v1.json');
 const SCRIPT_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-script-cache');
 const TRENDING_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-trends-cache');
 const MUSIC_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-music-cache');
@@ -68,6 +86,45 @@ try {
   fs.mkdirSync(MUSIC_CACHE_DIR, {recursive: true});
 } catch {
   // ignore tmp mkdir errors
+}
+
+function loadPersistedTtsQuotaState(): PersistedTtsQuotaState {
+  try {
+    if (fs.existsSync(TTS_QUOTA_STATE_PATH)) {
+      const parsed = JSON.parse(
+        fs.readFileSync(TTS_QUOTA_STATE_PATH, 'utf-8'),
+      ) as PersistedTtsQuotaState;
+      return normalizeQuotaStateForNow(parsed);
+    }
+  } catch {
+    // ignore corrupt quota file
+  }
+  return createEmptyQuotaState();
+}
+
+let ttsQuotaState: PersistedTtsQuotaState = loadPersistedTtsQuotaState();
+
+function persistTtsQuotaState(nextState: PersistedTtsQuotaState): void {
+  ttsQuotaState = normalizeQuotaStateForNow(nextState);
+  try {
+    fs.writeFileSync(
+      TTS_QUOTA_STATE_PATH,
+      JSON.stringify(ttsQuotaState),
+      'utf-8',
+    );
+  } catch {
+    // ignore tmp write errors
+  }
+}
+
+function getTtsQuotaSnapshot(): TtsQuotaSnapshot {
+  const normalized = normalizeQuotaStateForNow(ttsQuotaState);
+  if (normalized.dayKey !== ttsQuotaState.dayKey) {
+    persistTtsQuotaState(normalized);
+  } else {
+    ttsQuotaState = normalized;
+  }
+  return computeTtsQuotaSnapshot(ttsQuotaState);
 }
 
 const INCOMPETECH_CATALOG_URL =
@@ -1235,55 +1292,105 @@ async function startServer() {
     }
   });
 
-  async function spliceNeuralLeadAndWhisperMp3(
-    leadMp3: Buffer,
-    whisperMp3: Buffer,
-    pauseSec = 0.32,
-  ): Promise<Buffer> {
-    const id = crypto.randomBytes(12).toString('hex');
-    const leadPath = path.join(os.tmpdir(), `zamansiz-lead-${id}.mp3`);
-    const whisperPath = path.join(os.tmpdir(), `zamansiz-whisp-${id}.mp3`);
-    const outPath = path.join(os.tmpdir(), `zamansiz-final-${id}.mp3`);
+  async function decodeMp3ToFloat32Pcm(mp3Buf: Buffer): Promise<Float32Array> {
+    const id = crypto.randomBytes(10).toString('hex');
+    const inPath = path.join(os.tmpdir(), `zamansiz-dec-${id}.mp3`);
+    const pcmPath = path.join(os.tmpdir(), `zamansiz-dec-${id}.pcm`);
     try {
-      fs.writeFileSync(leadPath, leadMp3);
-      fs.writeFileSync(whisperPath, whisperMp3);
+      fs.writeFileSync(inPath, mp3Buf);
       const ffmpegBin = resolveFfmpegBinary();
-      const filterGraph = [
-        '[0:a]aresample=24000,aformat=channel_layouts=mono,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse[lead]',
-        `anullsrc=r=24000:cl=mono:d=${pauseSec.toFixed(2)}[gap]`,
-        '[1:a]aresample=24000,aformat=channel_layouts=mono,silenceremove=start_periods=1:start_threshold=-42dB,volume=0.78,afade=t=in:st=0:d=0.05[whisper]',
-        '[lead][gap][whisper]concat=n=3:v=0:a=1[out]',
-      ].join(';');
       await execFileAsync(
         ffmpegBin,
         [
           '-y',
           '-i',
-          leadPath,
+          inPath,
+          '-ar',
+          '24000',
+          '-ac',
+          '1',
+          '-f',
+          's16le',
+          pcmPath,
+        ],
+        {timeout: 20_000, maxBuffer: 8 * 1024 * 1024},
+      );
+      return int16BufferToFloat32(fs.readFileSync(pcmPath));
+    } finally {
+      for (const p of [inPath, pcmPath]) {
+        try {
+          if (fs.existsSync(p)) fs.unlinkSync(p);
+        } catch {
+          // ignore cleanup
+        }
+      }
+    }
+  }
+
+  async function encodeFloat32PcmToMp3(samples: Float32Array): Promise<Buffer> {
+    const id = crypto.randomBytes(10).toString('hex');
+    const pcmPath = path.join(os.tmpdir(), `zamansiz-enc-${id}.pcm`);
+    const outPath = path.join(os.tmpdir(), `zamansiz-enc-${id}.mp3`);
+    try {
+      fs.writeFileSync(pcmPath, float32ToInt16Buffer(samples));
+      const ffmpegBin = resolveFfmpegBinary();
+      await execFileAsync(
+        ffmpegBin,
+        [
+          '-y',
+          '-f',
+          's16le',
+          '-ar',
+          '24000',
+          '-ac',
+          '1',
           '-i',
-          whisperPath,
-          '-filter_complex',
-          filterGraph,
-          '-map',
-          '[out]',
+          pcmPath,
           '-c:a',
           'libmp3lame',
           '-b:a',
           '96k',
           outPath,
         ],
-        {timeout: 25_000, maxBuffer: 8 * 1024 * 1024},
+        {timeout: 20_000, maxBuffer: 8 * 1024 * 1024},
       );
       return fs.readFileSync(outPath);
     } finally {
-      for (const p of [leadPath, whisperPath, outPath]) {
+      for (const p of [pcmPath, outPath]) {
         try {
           if (fs.existsSync(p)) fs.unlinkSync(p);
         } catch {
-          // ignore cleanup error
+          // ignore cleanup
         }
       }
     }
+  }
+
+  async function spliceNeuralLeadAndWhisperMp3(
+    leadMp3: Buffer,
+    whisperMp3: Buffer,
+    breathPauseSec = 0.075,
+  ): Promise<Buffer> {
+    const [leadPcm, whisperPcm] = await Promise.all([
+      decodeMp3ToFloat32Pcm(leadMp3),
+      decodeMp3ToFloat32Pcm(whisperMp3),
+    ]);
+    const mergedPcm = spliceLeadAndNaturalWhisperPcm(
+      leadPcm,
+      whisperPcm,
+      24000,
+      breathPauseSec,
+    );
+    return encodeFloat32PcmToMp3(mergedPcm);
+  }
+
+  async function applyNaturalWhisperToSingleMp3(whisperMp3: Buffer): Promise<Buffer> {
+    const pcm = await decodeMp3ToFloat32Pcm(whisperMp3);
+    const whispered = synthesizeNaturalWhisperPcm(pcm, 24000, {
+      targetRmsRatio: 0.58,
+      breathMix: 0.88,
+    });
+    return encodeFloat32PcmToMp3(whispered);
   }
 
   async function synthesizeSingleNeuralClip(
@@ -1308,7 +1415,7 @@ async function startServer() {
     const clipHash = crypto
       .createHash('sha256')
       .update(
-        `neural-v10|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'natural-phrase-whisper' : 'std'}|${pronouncedText}`,
+        `neural-v12|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'acoustic-formant-whisper' : 'std'}|${pronouncedText}`,
       )
       .digest('hex');
     const diskCachePath = path.join(DISK_CACHE_DIR, `${clipHash}.json`);
@@ -1402,7 +1509,7 @@ async function startServer() {
         synthesizeRawMp3(whisperClean, whisperRate),
       ]);
       try {
-        audioBuffer = await spliceNeuralLeadAndWhisperMp3(leadMp3, whisperMp3, 0.08);
+        audioBuffer = await spliceNeuralLeadAndWhisperMp3(leadMp3, whisperMp3, 0.075);
       } catch (spliceErr) {
         console.warn(
           'Neural whisper splice fallback to single clip:',
@@ -1410,11 +1517,15 @@ async function startServer() {
         );
         audioBuffer = await synthesizeRawMp3(cleanFullText, whisperRate);
       }
+    } else if (isFinalPunch) {
+      const rawWhisper = await synthesizeRawMp3(cleanFullText, whisperRate);
+      try {
+        audioBuffer = await applyNaturalWhisperToSingleMp3(rawWhisper);
+      } catch {
+        audioBuffer = rawWhisper;
+      }
     } else {
-      audioBuffer = await synthesizeRawMp3(
-        cleanFullText,
-        isFinalPunch ? whisperRate : profile.rate,
-      );
+      audioBuffer = await synthesizeRawMp3(cleanFullText, profile.rate);
     }
 
     const payload = {
@@ -1452,6 +1563,14 @@ async function startServer() {
     );
   }
 
+  app.get('/api/tts-quota', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({
+      dayKey: ttsQuotaState.dayKey,
+      quota: getTtsQuotaSnapshot(),
+    });
+  });
+
   app.post('/api/generate-voiceover', async (req, res) => {
     try {
       const body = (req.body ?? {}) as {
@@ -1462,6 +1581,7 @@ async function startServer() {
         language?: 'tr' | 'en' | 'bilingual';
         voiceEngine?: string;
         whisperFinalScene?: boolean;
+        isSamplePreview?: boolean;
       };
 
       const scenes = body.scenes;
@@ -1484,11 +1604,35 @@ async function startServer() {
         return;
       }
 
-      const allowedVoices = new Set(['Charon', 'Fenrir', 'Puck', 'Kore', 'Zephyr']);
+      const allowedVoices = new Set([
+        'Enceladus',
+        'Orus',
+        'Algenib',
+        'Iapetus',
+        'Schedar',
+        'Achird',
+        'Aoede',
+        'Sulafat',
+        'Charon',
+        'Fenrir',
+        'Puck',
+        'Kore',
+        'Zephyr',
+      ]);
       const voiceName =
         body.voiceName && allowedVoices.has(body.voiceName)
           ? body.voiceName
-          : 'Kore';
+          : 'Enceladus';
+
+      const mapVoiceForGemini38 = (v: string): string => {
+        if (['Charon', 'Fenrir', 'Puck', 'Kore', 'Zephyr'].includes(v)) return v;
+        if (v === 'Enceladus' || v === 'Algenib') return 'Charon';
+        if (v === 'Orus' || v === 'Schedar') return 'Fenrir';
+        if (v === 'Iapetus' || v === 'Achird') return 'Puck';
+        if (v === 'Aoede') return 'Kore';
+        if (v === 'Sulafat') return 'Zephyr';
+        return 'Charon';
+      };
 
       const speechLanguage: SpeechLanguage =
         body.language === 'en' || body.language === 'bilingual'
@@ -1497,16 +1641,16 @@ async function startServer() {
 
       const baseStylePrompt =
         body.stylePrompt?.trim() ||
-        'Speak in natural Turkish with a crystal-clear, clean, articulate close-mic studio storytelling voice, warm poise, crisp diction, and zero breathiness or rasp.';
-      const stylePrompt = `${baseStylePrompt} ${buildPronunciationStyleHint(speechLanguage)}`;
+        'Speak in natural, warm, heartfelt Turkish like a close friend telling a quiet story late at night — relaxed human rhythm, genuine emotion, and unhurried natural pauses.';
+      const combinedRawText = validScenes.map((s) => s.text).join(' ');
+      const stylePrompt = containsForeignPronunciationTerm(combinedRawText)
+        ? `${baseStylePrompt} ${buildPronunciationStyleHint(speechLanguage)}`
+        : baseStylePrompt;
       const finalWhisperStylePrompt = buildFinalWhisperStylePrompt(
         stylePrompt,
         speechLanguage,
       );
-      const pureWhisperTailStylePrompt = buildPureWhisperTailStylePrompt(
-        stylePrompt,
-        speechLanguage,
-      );
+      void buildPureWhisperTailStylePrompt;
 
       const spokenScenes = validScenes.map((s) => {
         const normalized = normalizeSpeechPronunciation(s.text, speechLanguage);
@@ -1526,7 +1670,7 @@ async function startServer() {
       });
 
       const cacheKey = JSON.stringify({
-        v: 6,
+        v: 8,
         voiceEngineMode,
         voiceName,
         presetId: body.presetId ?? '',
@@ -1551,6 +1695,7 @@ async function startServer() {
           fallbackUsed: false,
           batched: false,
           cached: false,
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
@@ -1566,6 +1711,7 @@ async function startServer() {
           fallbackUsed: false,
           batched: true,
           cached: true,
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
@@ -1580,7 +1726,7 @@ async function startServer() {
         const clipHash = crypto
           .createHash('sha256')
           .update(
-            `gemini-v6|${isFinalPunch ? 'natural-flow-whisper' : 'std'}|${speechLanguage}|${voiceName}|${isFinalPunch ? finalWhisperStylePrompt : stylePrompt}|${text}`,
+            `gemini-v8|${isFinalPunch ? '31-whisper-tag' : 'std'}|${speechLanguage}|${voiceName}|${text}`,
           )
           .digest('hex');
         return path.join(DISK_CACHE_DIR, `${clipHash}.json`);
@@ -1652,26 +1798,33 @@ async function startServer() {
           fallbackUsed: false,
           batched: false,
           cached: true,
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
 
-      // Try Gemini TTS using SINGLE-REQUEST 5-scene batching (5x quota savings!)
+      // Try Gemini TTS using SINGLE-REQUEST batching (active Gemini 3.1 Studio TTS first!)
       let geminiError: unknown = null;
       let usedBatchedGemini = false;
+      let usedGeminiModelName = 'gemini-3.1-flash-tts-preview';
 
       try {
         const {ttsAi} = getClients();
-        // Try Gemini 3.8 TTS first; seamlessly fall through to ultra-realistic
-        // Gemini 2.5 Flash Preview TTS whenever 3.8 quota is exhausted so we
-        // stay on genuine human Gemini studio voices instead of robotic fallback!
+        // Prioritize gemini-3.1-flash-tts-preview (active studio-grade zero-accent
+        // multilingual TTS with all 30 distinct voices + native [whispering] tag),
+        // then fall through to 3.8 / 2.5 if needed.
         const candidateModels = [
+          'gemini-3.1-flash-tts-preview',
           'gemini-3.8-flash-lite-tts',
           'gemini-3.8-flash-tts',
           'gemini-2.5-flash-preview-tts',
         ];
 
-        const callGeminiTts = async (textPayload: string, style: string) => {
+        const callGeminiTts = async (
+          textPayload: string,
+          style: string,
+          whisperSplit?: {leadText: string; whisperText: string} | null,
+        ) => {
           let ttsResponse;
           let lastModelError: unknown = null;
 
@@ -1679,31 +1832,59 @@ async function startServer() {
             if (isModelInCooldown(model)) {
               continue;
             }
+            const isGemini31Tts = model.startsWith('gemini-3.1-');
             const isGemini25Tts = model.startsWith('gemini-2.5-');
-            const contentsPayload = isGemini25Tts
+            const effectiveVoiceName =
+              isGemini31Tts || isGemini25Tts
+                ? voiceName
+                : mapVoiceForGemini38(voiceName);
+
+            // Gemini 3.1 Flash TTS works best with PURE native spoken text (zero English
+            // instruction wrappers that can bleed an English accent or return empty audio!)
+            // and natively supports inline `[whispering]` tags right inside the sentence.
+            const gemini31Transcript =
+              whisperSplit && whisperSplit.whisperText
+                ? whisperSplit.leadText
+                  ? `${whisperSplit.leadText} [whispering] ${whisperSplit.whisperText}`
+                  : `[whispering] ${whisperSplit.whisperText}`
+                : textPayload;
+
+            const contentsPayload = isGemini31Tts
               ? [
                   {
                     role: 'user',
-                    parts: [
-                      {
-                        text: `${style}\n\nRead aloud ONLY the exact lines below clearly, warmly, and naturally with crisp studio diction and calm pauses. Never read labels, instructions, or dots aloud:\n\n${textPayload}`,
-                      },
-                    ],
+                    parts: [{text: gemini31Transcript}],
                   },
                 ]
-              : [
-                  {
-                    role: 'user',
-                    parts: [
-                      {
-                        text: textPayload,
-                        speechMetadata: {
-                          style,
+              : isGemini25Tts
+                ? [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text: buildGeminiDirectorPrompt({
+                            textPayload,
+                            style,
+                            language: speechLanguage,
+                            whisperSplit,
+                          }),
                         },
-                      },
-                    ],
-                  },
-                ];
+                      ],
+                    },
+                  ]
+                : [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text: textPayload,
+                          speechMetadata: {
+                            style,
+                          },
+                        },
+                      ],
+                    },
+                  ];
 
             try {
               ttsResponse = await withRetry(
@@ -1716,19 +1897,38 @@ async function startServer() {
                       speechConfig: {
                         voiceConfig: {
                           prebuiltVoiceConfig: {
-                            voiceName,
+                            voiceName: effectiveVoiceName,
                           },
                         },
                       },
                     },
                   }),
                 2,
+                isGemini31Tts ? 10_000 : 4500,
+              );
+              const candidateAudio =
+                ttsResponse.candidates?.[0]?.content?.parts?.find((part) =>
+                  Boolean(part.inlineData?.data),
+                )?.inlineData?.data;
+              if (!candidateAudio) {
+                throw new Error(`${model} boş ses döndürdü.`);
+              }
+              usedGeminiModelName = model;
+              persistTtsQuotaState(
+                applyGeminiTtsSuccessToState(ttsQuotaState, model),
               );
               break;
             } catch (modelErr) {
               lastModelError = modelErr;
               if (isDailyQuotaError(modelErr)) {
                 markModelCooldown(model);
+                persistTtsQuotaState(
+                  applyGeminiTtsExhaustedToState(
+                    ttsQuotaState,
+                    model,
+                    getErrorMessage(modelErr),
+                  ),
+                );
                 continue;
               }
               if (isTransientError(modelErr)) {
@@ -1837,6 +2037,9 @@ async function startServer() {
           const resClip = await callGeminiTts(
             continuousLine,
             naturalWhisperPrompt,
+            split.whisperText
+              ? {leadText: split.leadText, whisperText: split.whisperText}
+              : null,
           );
           const finalAudioBase64 = resClip.audioBase64;
           const finalMimeType = resClip.mimeType;
@@ -1860,26 +2063,39 @@ async function startServer() {
       if (!geminiError) {
         const clips = validScenes.map((s) => resolvedById.get(s.id)!);
         voiceoverCache.set(cacheKey, clips);
+        const modelTag = usedGeminiModelName.includes('3.1')
+          ? 'Gemini 3.1 Studio'
+          : usedGeminiModelName.includes('3.8')
+            ? 'Gemini 3.8 Studio'
+            : 'Gemini 2.5 Studio';
         res.json({
           clips,
           voiceName,
           engine: 'gemini' as ResolvedVoiceEngine,
           engineLabel: usedBatchedGemini
-            ? 'Gemini TTS · Tek İstek (5x Kota Tasarrufu)'
-            : 'Gemini TTS',
+            ? `${modelTag} · ${voiceName} (Tek İstek)`
+            : `${modelTag} · ${voiceName}`,
           fallbackUsed: false,
           batched: usedBatchedGemini,
           cached: false,
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
 
-      // Automatic fallback to Unlimited Free Neural Turkish/English Male TTS!
-      if (voiceEngineMode === 'auto') {
+      // Never silently play a copycat fallback voice during a voice-actor sample preview
+      // OR during a brief 15-second per-minute (RPM) rate limit! Only fall back to
+      // zero-accent Native Turkish Neural TTS when daily Gemini quota is truly exhausted
+      // on full video synthesis.
+      const quotaHit = isDailyQuotaError(geminiError);
+      const rateLimitHit = isRateLimitError(geminiError);
+      if (body.isSamplePreview && (rateLimitHit || !quotaHit)) {
+        throw geminiError;
+      }
+      if (voiceEngineMode === 'auto' && !rateLimitHit) {
         const rawErr = getErrorMessage(geminiError);
-        const quotaHit = isDailyQuotaError(geminiError);
         console.warn(
-          `Gemini TTS unavailable (${quotaHit ? 'daily quota' : rawErr.slice(0, 140)}); falling back to unlimited Neural TTS (${neuralProfile.voice}).`,
+          `Gemini TTS unavailable (${quotaHit ? 'daily quota' : rawErr.slice(0, 140)}); falling back to native Turkish Neural TTS (${neuralProfile.voice}).`,
         );
 
         const neuralClips = await synthesizeScenesWithNeuralFree(
@@ -1894,10 +2110,11 @@ async function startServer() {
           engineLabel: neuralProfile.labelTr,
           fallbackUsed: true,
           fallbackReason: quotaHit
-            ? 'Gemini günlük seslendirme kotası dolu olduğu için sınırsız Neural Türkçe/İngilizce erkek ses motoru otomatik devreye girdi.'
-            : 'Gemini seslendirme servisi yoğun olduğu için sınırsız Neural erkek ses motoru otomatik devreye girdi.',
+            ? 'Gemini günlük seslendirme kotası dolduğu için saf Türkçe yedek ses motoru devreye girdi.'
+            : 'Gemini seslendirme servisi yoğun olduğu için saf Türkçe yedek ses motoru devreye girdi.',
           batched: false,
           cached: false,
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
@@ -1911,6 +2128,7 @@ async function startServer() {
           code: 'QUOTA_EXCEEDED',
           error:
             'Günlük ücretsiz Gemini seslendirme kotası doldu. Sınırsız Neural Ses modunu seçebilir veya Settings > Secrets panelinden faturalandırması açık bir GEMINI_API_KEY tanımlayabilirsiniz.',
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }
@@ -1920,6 +2138,7 @@ async function startServer() {
           code: 'RATE_LIMITED',
           error:
             'Dakikalık seslendirme hız sınırına ulaşıldı. Birkaç saniye bekleyip tekrar deneyin.',
+          quota: getTtsQuotaSnapshot(),
         });
         return;
       }

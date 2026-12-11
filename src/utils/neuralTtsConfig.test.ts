@@ -1,58 +1,75 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adjustRateForFinalWhisper,
   normalizeVoiceEngineMode,
   resolveNeuralVoiceProfile,
   sanitizeNeuralTtsText,
 } from './neuralTtsConfig';
 
-test('resolveNeuralVoiceProfile uses verified Multilingual V2 voices (never legacy AhmetNeural) with backup voices', () => {
+const NATIVE_TURKISH_VOICES = new Set(['tr-TR-AhmetNeural', 'tr-TR-EmelNeural']);
+
+test('resolveNeuralVoiceProfile uses strictly 100% native Turkish voices (zero foreign accent) for Turkish scripts', () => {
   const presetIds = [
-    'studio_clear',
-    'neural_reels_punchy',
-    'neural_deep_story',
-    'charon',
-    'fenrir',
-    'puck',
-    'night_whisper',
-    'stoic_firm',
-    'poetic_melancholy',
-    'wise_mentor',
-    'punchy_modern',
+    'enceladus_intimate',
+    'orus_deep',
+    'algenib_night',
+    'iapetus_modern',
+    'schedar_wise',
+    'achird_warm',
+    'aoede_poetic',
+    'sulafat_clear',
+    'neural_native_tr',
+    'neural_native_emel',
   ];
 
   for (const presetId of presetIds) {
     const profile = resolveNeuralVoiceProfile({presetId, language: 'tr'});
     assert.ok(
-      profile.voice.includes('MultilingualNeural'),
-      `Expected modern Multilingual neural voice for ${presetId}, got ${profile.voice}`,
+      NATIVE_TURKISH_VOICES.has(profile.voice),
+      `Expected zero-accent native Turkish voice for ${presetId}, got ${profile.voice}`,
     );
     assert.ok(
-      profile.fallbackVoice.includes('MultilingualNeural'),
-      `Expected valid fallback voice for ${presetId}`,
+      NATIVE_TURKISH_VOICES.has(profile.fallbackVoice),
+      `Expected native Turkish fallback voice for ${presetId}, got ${profile.fallbackVoice}`,
     );
-    assert.notEqual(profile.voice, 'tr-TR-AhmetNeural');
-    assert.notEqual(profile.voice, 'en-US-AndrewMultilingualNeural');
   }
 
-  const punchy = resolveNeuralVoiceProfile({
-    presetId: 'neural_reels_punchy',
-    language: 'tr',
-  });
-  assert.equal(punchy.voice, 'en-AU-WilliamMultilingualNeural');
-  assert.ok(punchy.rate.startsWith('+'), 'Punchy Reels voice should use crisp upbeat rate');
+  assert.equal(
+    resolveNeuralVoiceProfile({presetId: 'enceladus_intimate', language: 'tr'}).voice,
+    'tr-TR-AhmetNeural',
+  );
+  assert.equal(
+    resolveNeuralVoiceProfile({presetId: 'aoede_poetic', language: 'tr'}).voice,
+    'tr-TR-EmelNeural',
+  );
+  assert.equal(
+    resolveNeuralVoiceProfile({presetId: 'sulafat_clear', language: 'tr'}).voice,
+    'tr-TR-EmelNeural',
+  );
 });
 
-test('resolveNeuralVoiceProfile maps distinct voices for punchy vs deep presets in English mode', () => {
-  const enPunchy = resolveNeuralVoiceProfile({
-    presetId: 'neural_reels_punchy',
+test('resolveNeuralVoiceProfile maps distinct natural US English voices in English mode', () => {
+  const enMale = resolveNeuralVoiceProfile({
+    presetId: 'enceladus_intimate',
     language: 'en',
   });
   const enDeep = resolveNeuralVoiceProfile({
-    presetId: 'neural_deep_story',
+    presetId: 'algenib_night',
     language: 'en',
   });
-  assert.notEqual(enPunchy.voice, enDeep.voice);
+  const enFemale = resolveNeuralVoiceProfile({
+    presetId: 'aoede_poetic',
+    language: 'en',
+  });
+  assert.notEqual(enMale.voice, enDeep.voice);
+  assert.notEqual(enMale.voice, enFemale.voice);
+});
+
+test('adjustRateForFinalWhisper slows closing whisper cleanly without extreme distortion', () => {
+  assert.equal(adjustRateForFinalWhisper('-4%'), '-15%');
+  assert.equal(adjustRateForFinalWhisper('+2%'), '-9%');
+  assert.equal(adjustRateForFinalWhisper('-18%'), '-22%');
 });
 
 test('sanitizeNeuralTtsText removes XML tags/control chars safely', () => {

@@ -177,6 +177,20 @@ export function normalizeSpeechPronunciation(
 }
 
 /**
+ * Returns true if the spoken text contains any foreign/classical proper noun
+ * that benefits from an explicit pronunciation hint (avoiding cluttering pure
+ * Turkish emotional lines with unnecessary philosopher examples).
+ */
+export function containsForeignPronunciationTerm(rawText: string): boolean {
+  const text = String(rawText ?? '');
+  if (!text) return false;
+  return COMPILED_TURKISH_RULES.some((rule) => {
+    rule.regex.lastIndex = 0;
+    return rule.regex.test(text);
+  });
+}
+
+/**
  * Concise pronunciation instruction appended to Gemini TTS style metadata so even
  * rare or newly introduced foreign proper nouns are read naturally.
  */
@@ -187,6 +201,47 @@ export function buildPronunciationStyleHint(
     return 'Pronounce classical, philosophical, and international proper nouns naturally and accurately.';
   }
   return 'Pronounce foreign proper nouns, philosopher names, and cultural terms naturally and close to their authentic pronunciation within fluent Turkish speech (for example: Seneca as Seneka, Nietzsche as Niçe, Marcus Aurelius as Markus Aurelius, Camus as Kamü, Descartes as Dekart, Jung as Yung).';
+}
+
+/**
+ * Formats a clean, natural Gemini 2.5 Flash Preview TTS Director Notes + Transcript
+ * payload. Uses native inline `[whispering]` cue for Scene 05 closing phrases so
+ * Gemini performs a genuine, single-breath human whisper without contradictory
+ * "crisp studio diction" overrides.
+ */
+export function buildGeminiDirectorPrompt(options: {
+  textPayload: string;
+  style: string;
+  language: SpeechLanguage;
+  whisperSplit?: {leadText: string; whisperText: string} | null;
+}): string {
+  const {textPayload, style, language, whisperSplit} = options;
+  const langName = language === 'en' ? 'English' : 'Turkish';
+
+  if (whisperSplit && whisperSplit.whisperText) {
+    const transcript = whisperSplit.leadText
+      ? `${whisperSplit.leadText} [whispering] ${whisperSplit.whisperText}`
+      : `[whispering] ${whisperSplit.whisperText}`;
+    return [
+      '### DIRECTOR NOTES',
+      `Language: Natural, authentic ${langName}.`,
+      `Voice & Emotion: ${style}`,
+      'Delivery: Speak the opening words in your natural, warm human voice. At the [whispering] cue, drop seamlessly in one organic human breath into a genuine, soft, quiet, close-mic breathy whisper for the entire remaining phrase. Never stop abruptly, never exaggerate theatrically, and never read bracketed cues aloud.',
+      '',
+      '### TRANSCRIPT',
+      transcript,
+    ].join('\n');
+  }
+
+  return [
+    '### DIRECTOR NOTES',
+    `Language: Natural, authentic ${langName}.`,
+    `Voice & Emotion: ${style}`,
+    'Delivery: Speak like a real human narrator — natural breathing, authentic rhythm, unforced intonation, and calm pauses at punctuation. Read ONLY the transcript below; never read labels, instructions, or dots aloud.',
+    '',
+    '### TRANSCRIPT',
+    textPayload,
+  ].join('\n');
 }
 
 export interface FinalWhisperClauseSplit {

@@ -111,6 +111,23 @@ import {
   getActiveSubtitleState,
   transcodeVideoBlobToMp4,
 } from './utils/videoExporter';
+import {
+  buildWordTimingsFromAudioBuffer,
+  type AudioSyncedWordTimeline,
+} from './utils/subtitleTiming';
+import {
+  computeTtsQuotaSnapshot,
+  createEmptyQuotaState,
+  estimateVoiceoverQuotaCost,
+  formatQuotaRemainingUsed,
+  formatQuotaResetCountdownTr,
+  getPacificDayKey,
+  mergeTtsQuotaSnapshots,
+  resolveTopicPreviewSample,
+  TTS_QUOTA_STORAGE_KEY,
+  type StoredTtsQuotaRecord,
+  type TtsQuotaSnapshot,
+} from './utils/ttsQuotaTracker';
 import {toEnglishAsciiSlug} from './utils/filenameUtils';
 import {
   buildCarouselZipFilename,
@@ -247,7 +264,20 @@ const LANGUAGE_MODES: Array<{
 
 interface NarratorPreset {
   id: string;
-  voiceName: 'Kore' | 'Zephyr' | 'Charon' | 'Fenrir' | 'Puck';
+  voiceName:
+    | 'Enceladus'
+    | 'Orus'
+    | 'Algenib'
+    | 'Iapetus'
+    | 'Schedar'
+    | 'Achird'
+    | 'Aoede'
+    | 'Sulafat'
+    | 'Kore'
+    | 'Zephyr'
+    | 'Charon'
+    | 'Fenrir'
+    | 'Puck';
   label: string;
   toneTag: string;
   description: string;
@@ -308,136 +338,145 @@ function formatRelativeTimeTr(isoDate: string | null): string {
 
 const NARRATOR_PRESETS: NarratorPreset[] = [
   {
-    id: 'studio_clear',
-    voiceName: 'Kore',
-    label: 'Net & Temiz Stüdyo Sesi (Kore)',
-    toneTag: 'En Net · Sıfır Tozlu Tını',
+    id: 'enceladus_intimate',
+    voiceName: 'Enceladus',
+    label: 'Sıcak & Doğal Anlatıcı (Enceladus)',
+    toneTag: 'Önerilen · İnsani & Samimi',
     description:
-      'Bozulmasız, pürüzsüz diksiyonlu ve kristal netlikte modern stüdyo anlatıcısı',
+      'Yakın, içten, doğal nefesli ve duygusal derinliği yüksek erkek hikâyeci',
     stylePrompt:
-      'Speak in natural Turkish with a crystal-clear, articulate, warm close-mic studio storytelling voice, pure vocal tone with crisp pronunciation, zero breathiness, zero rasp, and balanced clarity.',
+      'Speak in natural, warm, heartfelt Turkish like a close friend telling a quiet story late at night — relaxed human rhythm, genuine emotion, and unhurried natural pauses.',
     sampleText:
       'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
     sampleTextEn:
       'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
   },
   {
-    id: 'charon',
-    voiceName: 'Charon',
-    label: 'Derin Bariton (Charon)',
-    toneTag: 'Melankolik & Derin',
-    description: 'Sakin, melankolik ve yakın mikrofon gerçekçi felsefe anlatımı',
+    id: 'orus_deep',
+    voiceName: 'Orus',
+    label: 'Derin & Tok Erkek (Orus)',
+    toneTag: 'Ağırbaşlı & Güçlü',
+    description:
+      'Oturaklı, tok, güven veren ve belgesel sıcaklığında olgun erkek sesi',
     stylePrompt:
-      'Speak in natural Turkish with a clean, calm, intimate close-mic deep male baritone storytelling voice, slow reflective cadence, clear diction, gentle pauses, and subtle melancholy without vocal fry.',
-    sampleText:
-      'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
-    sampleTextEn:
-      'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
-  },
-  {
-    id: 'fenrir',
-    voiceName: 'Fenrir',
-    label: 'Tok Belgesel Sesi (Fenrir)',
-    toneTag: 'Otoriter & Sıcak',
-    description: 'Güçlü, sıcak ve net diksiyonlu belgesel erkek anlatıcı',
-    stylePrompt:
-      'Speak in natural Turkish with a clean, warm resonant male documentary narrator voice, steady measured rhythm, crisp articulation, and quiet gravitas.',
+      'Speak in natural Turkish with a grounded, deep, resonant male storytelling voice — calm presence, unhurried pace, and sincere warmth.',
     sampleText:
       'Zamanı durduramazsın; ama attığın her adımı farkındalıkla derinleştirebilirsin.',
     sampleTextEn:
       'You cannot stop time, yet you can deepen every step you take with awareness.',
   },
   {
-    id: 'puck',
-    voiceName: 'Puck',
-    label: 'Akıcı & Net Erkek Sesi (Puck)',
-    toneTag: 'Aydınlık & Ritmik',
-    description: 'Daha aydınlık, net diksiyonlu ve ritmik doğal erkek anlatım',
+    id: 'algenib_night',
+    voiceName: 'Algenib',
+    label: 'Gece Anlatıcısı (Algenib)',
+    toneTag: 'Gece Monoloğu · Karakterli',
+    description:
+      'Sakin, karakterli ve gece yarısı iç sesi hissi veren derin erkek anlatıcı',
     stylePrompt:
-      'Speak in natural Turkish with a clear, crisp, engaging male storyteller voice, focused articulation and confident rhythmic flow.',
+      'Speak in natural Turkish with an intimate, reflective late-night male voice — soft gravity, thoughtful pauses, and quiet emotional depth.',
+    sampleText:
+      'Günün sonunda herkes gitti, sessizce yok olmaktır o.',
+    sampleTextEn:
+      'At the end of the day everyone leaves, and quietly fading away is all that remains.',
+  },
+  {
+    id: 'iapetus_modern',
+    voiceName: 'Iapetus',
+    label: 'Doğal Modern Erkek (Iapetus)',
+    toneTag: 'Akıcı & Duru',
+    description:
+      'Zorlamasız, akıcı, modern ve güncel Reels temposuna doğal uyan erkek sesi',
+    stylePrompt:
+      'Speak in natural, conversational Turkish with a clear, modern, effortless male voice — fluent cadence and honest human delivery.',
     sampleText:
       'Her şeyi kontrol edemezsin. Sadece nasıl tepki vereceğini seçebilirsin.',
     sampleTextEn:
       'You cannot control everything. You can only choose how you respond.',
   },
   {
-    id: 'night_whisper',
-    voiceName: 'Charon',
-    label: 'Sakin Gece Monoloğu',
-    toneTag: 'Gece Radyosu · Net Tını',
-    description: 'Gece radyosu havasında sakin, yumuşak ve net erkek sesi (tozlu fısıltısız)',
+    id: 'schedar_wise',
+    voiceName: 'Schedar',
+    label: 'Dingin & Bilge Ses (Schedar)',
+    toneTag: 'Huzurlu & Ölçülü',
+    description:
+      'Dengeli, dingin, felsefe ve farkındalık anlatımına yakışan bilge erkek tonu',
     stylePrompt:
-      'Speak in natural Turkish in a clean, serene late-night male radio monologue style, smooth pure tone with zero breathy air or raspy fry, unhurried contemplative tempo.',
-    sampleText:
-      'Şu an bunları dinliyorsan, belki de kendine karşı biraz daha şefkatli olmanın vakti gelmiştir.',
-    sampleTextEn:
-      'If you are listening to this right now, perhaps it is time to be a little gentler with yourself.',
-  },
-  {
-    id: 'stoic_firm',
-    voiceName: 'Fenrir',
-    label: 'Sert Stoacı Anlatıcı',
-    toneTag: 'Kararlı & Tavizsiz',
-    description: 'Net duraklı, güçlü vurgulu ve tavizsiz erkek tonu',
-    stylePrompt:
-      'Speak in natural Turkish with a clean, firm, disciplined stoic male voice, clear consonants, decisive stops between clauses, and grounded inner conviction.',
-    sampleText:
-      'Acıdan kaçtığın sürece büyüyemezsin; yükünü omuzladığın an yönün değişir.',
-    sampleTextEn:
-      'As long as you run from pain, you stay small; the moment you shoulder it, your direction shifts.',
-  },
-  {
-    id: 'poetic_melancholy',
-    voiceName: 'Kore',
-    label: 'Şiirsel & İçsel Anlatıcı',
-    toneTag: 'Edebi & Duru',
-    description: 'Duru, akıcı, duygusal ve pürüzsüz edebi iç ses',
-    stylePrompt:
-      'Speak in natural Turkish with a crystal-clear, poetic, lyrical storytelling voice, pure rounded tone, unhurried emotional pauses, and clean pronunciation.',
-    sampleText:
-      'Rüzgârın savurduğu yaprak bile toprağa düşerken kendi hikâyesini fısıldar.',
-    sampleTextEn:
-      'Even a leaf carried by the wind whispers its own story as it touches the earth.',
-  },
-  {
-    id: 'wise_mentor',
-    voiceName: 'Fenrir',
-    label: 'Sakin Bilge & Filozof Sesi',
-    toneTag: 'Ölçülü & Huzurlu',
-    description: 'Olgun, güven veren ve bilgece ağırbaşlı stüdyo sesi',
-    stylePrompt:
-      'Speak in natural Turkish like a wise, calm storyteller, crisp diction, warm mature timbre, and reassuring studio clarity.',
+      'Speak in natural Turkish with an even, serene, reassuring wise storyteller voice — measured rhythm and calm inner stillness.',
     sampleText:
       'Gerçek huzur dışarıdaki gürültüyü susturmakla değil, içindeki sesi duymakla başlar.',
     sampleTextEn:
       'True peace begins not by silencing outside noise, but by hearing the voice within.',
   },
   {
-    id: 'punchy_modern',
-    voiceName: 'Puck',
-    label: 'Vurucu & Kısa Reels Sesi',
-    toneTag: 'Keskin & Dikkat Çekici',
-    description: 'İlk saniyede dikkat çeken, keskin duraklı net modern ses',
+    id: 'achird_warm',
+    voiceName: 'Achird',
+    label: 'Samimi & Akıcı Erkek (Achird)',
+    toneTag: 'Sohbet Havasında',
+    description:
+      'İnsani tonlamalı, sıcak, yapaylıktan uzak doğal sohbet anlatıcısı',
     stylePrompt:
-      'Speak in natural Turkish with a sharp, clean, magnetic male short-form narrator voice, crisp consonants, deliberate short pauses, and strong opening presence.',
+      'Speak in natural Turkish with a friendly, warm, human storytelling voice — natural inflection, gentle empathy, and smooth conversational flow.',
     sampleText:
-      'Bazen kaybetmekten korktuğun şey, seni yerinde tutan tek zincirdir.',
+      'Acıdan kaçtığın sürece büyüyemezsin; yükünü omuzladığın an yönün değişir.',
     sampleTextEn:
-      'Sometimes the very thing you fear losing is the only chain holding you back.',
+      'As long as you run from pain, you stay small; the moment you shoulder it, your direction shifts.',
   },
   {
-    id: 'neural_reels_punchy',
-    voiceName: 'Puck',
-    label: 'Yedek Hızlı Ses (Kotasız · William)',
-    toneTag: 'Acil Yedek · Kotasız',
+    id: 'aoede_poetic',
+    voiceName: 'Aoede',
+    label: 'Duygusal & Şiirsel Kadın (Aoede)',
+    toneTag: 'Edebi & Naif',
     description:
-      'Tüm Gemini ses kotaları dolduğunda beklemeden çalışan hızlı yedek ses',
+      'Yumuşak, şiirsel, kalbe dokunan ve doğal vurgulu kadın anlatıcı',
     stylePrompt:
-      'Speak in natural Turkish with a crisp, clean, magnetic short-form narrator voice and bright clarity.',
+      'Speak in natural Turkish with a warm, poetic, emotionally resonant female storytelling voice — gentle cadence and tender clarity.',
+    sampleText:
+      'Rüzgârın savurduğu yaprak bile toprağa düşerken kendi hikâyesini fısıldar.',
+    sampleTextEn:
+      'Even a leaf carried by the wind whispers its own story as it touches the earth.',
+  },
+  {
+    id: 'sulafat_clear',
+    voiceName: 'Sulafat',
+    label: 'Sıcak & Duru Kadın (Sulafat)',
+    toneTag: 'İçten & Berrak',
+    description:
+      'Sade, berrak, huzurlu ve yapaylıktan uzak doğal kadın sesi',
+    stylePrompt:
+      'Speak in natural Turkish with a warm, heartfelt, crystal-clear female storytelling voice — natural breathing and calm sincerity.',
+    sampleText:
+      'Şu an bunları dinliyorsan, belki de kendine karşı biraz daha şefkatli olmanın vakti gelmiştir.',
+    sampleTextEn:
+      'If you are listening to this right now, perhaps it is time to be a little gentler with yourself.',
+  },
+  {
+    id: 'neural_native_tr',
+    voiceName: 'Enceladus',
+    label: 'Doğal Türkçe · Ahmet (Kotasız)',
+    toneTag: 'Sınırsız · Sıfır Aksan',
+    description:
+      'Yabancı aksansız, saf İstanbul Türkçesiyle anında sınırsız çalışan erkek ses',
+    stylePrompt:
+      'Speak in natural, warm Istanbul Turkish with clear, unhurried human cadence.',
     sampleText:
       'Bazen kaybetmekten korktuğun şey, seni yerinde tutan tek zincirdir.',
     sampleTextEn:
       'Sometimes the very thing you fear losing is the only chain holding you back.',
+    engineMode: 'neural_free',
+  },
+  {
+    id: 'neural_native_emel',
+    voiceName: 'Aoede',
+    label: 'Doğal Türkçe · Emel (Kotasız)',
+    toneTag: 'Sınırsız · Saf Türkçe',
+    description:
+      'Yabancı aksansız, akıcı ve duygusal İstanbul Türkçesiyle sınırsız kadın ses',
+    stylePrompt:
+      'Speak in natural, warm Istanbul Turkish with tender female storytelling cadence.',
+    sampleText:
+      'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
+    sampleTextEn:
+      'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
     engineMode: 'neural_free',
   },
 ];
@@ -1226,6 +1265,14 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasPlaybackCompleted, setHasPlaybackCompleted] = useState(false);
   const [scenePlaybackProgress, setScenePlaybackProgress] = useState(0);
+  const [sceneAudioElapsedSec, setSceneAudioElapsedSec] = useState<
+    number | undefined
+  >(undefined);
+  const [activeAudioTimeline, setActiveAudioTimeline] =
+    useState<AudioSyncedWordTimeline | null>(null);
+  const audioTimelineCacheRef = useRef<Map<string, AudioSyncedWordTimeline>>(
+    new Map(),
+  );
   const [showCaptions, setShowCaptions] = useState(true);
   const [lightboxScene, setLightboxScene] = useState<StoryScene | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1247,10 +1294,10 @@ export default function App() {
     useState<string>('');
   const [customHashtagsText, setCustomHashtagsText] = useState<string>('');
 
-  // Default to crystal-clear studio voiceover (Kore); pre-recorded WAVs remain available if Charon is selected
+  // Default to warm natural storytelling voiceover (Enceladus / Native Turkish fallback)
   const [selectedPreset, setSelectedPreset] = useState<NarratorPreset>(
     () =>
-      NARRATOR_PRESETS.find((p) => p.id === 'studio_clear') ??
+      NARRATOR_PRESETS.find((p) => p.id === 'enceladus_intimate') ??
       NARRATOR_PRESETS[0],
   );
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
@@ -1350,6 +1397,113 @@ export default function App() {
     'none' | 'narrator' | 'combo'
   >('none');
   const [tonePreviewError, setTonePreviewError] = useState<string | null>(null);
+  const readStoredTtsQuota = useCallback((): StoredTtsQuotaRecord | null => {
+    try {
+      const raw = window.localStorage.getItem(TTS_QUOTA_STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as StoredTtsQuotaRecord;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const [ttsQuota, setTtsQuota] = useState<TtsQuotaSnapshot>(() => {
+    try {
+      const raw = window.localStorage.getItem(TTS_QUOTA_STORAGE_KEY);
+      const stored = raw ? (JSON.parse(raw) as StoredTtsQuotaRecord) : null;
+      return mergeTtsQuotaSnapshots(null, stored);
+    } catch {
+      return computeTtsQuotaSnapshot(createEmptyQuotaState());
+    }
+  });
+  const [isCheckingQuota, setIsCheckingQuota] = useState(false);
+  const [pendingQuotaConfirm, setPendingQuotaConfirm] = useState<{
+    kind: 'preview' | 'build' | 'scenes';
+    mode?: 'narrator' | 'combo';
+    anchor: 'step3-top' | 'step3-bottom' | 'scenes';
+    quota: TtsQuotaSnapshot;
+    sceneCount?: number;
+  } | null>(null);
+
+  const applyTtsQuotaUpdate = useCallback(
+    (incoming: TtsQuotaSnapshot | null | undefined, dayKey?: string): TtsQuotaSnapshot => {
+      const merged = mergeTtsQuotaSnapshots(incoming, readStoredTtsQuota());
+      setTtsQuota(merged);
+      try {
+        const record: StoredTtsQuotaRecord = {
+          dayKey: dayKey || getPacificDayKey(),
+          snapshot: merged,
+        };
+        window.localStorage.setItem(
+          TTS_QUOTA_STORAGE_KEY,
+          JSON.stringify(record),
+        );
+      } catch {
+        // ignore storage write errors
+      }
+      return merged;
+    },
+    [readStoredTtsQuota],
+  );
+
+  const refreshTtsQuota = useCallback(async (): Promise<TtsQuotaSnapshot> => {
+    try {
+      const res = await fetch('/api/tts-quota', {cache: 'no-store'});
+      if (res.ok) {
+        const data = (await res.json()) as {
+          dayKey?: string;
+          quota?: TtsQuotaSnapshot;
+        };
+        if (data?.quota) {
+          return applyTtsQuotaUpdate(data.quota, data.dayKey);
+        }
+      }
+    } catch {
+      // keep latest synced snapshot if network transiently unavailable
+    }
+    return mergeTtsQuotaSnapshots(null, readStoredTtsQuota());
+  }, [applyTtsQuotaUpdate, readStoredTtsQuota]);
+
+  useEffect(() => {
+    let active = true;
+    let retryTimer: number | null = null;
+
+    const loadQuota = async (attempt: number) => {
+      try {
+        const res = await fetch('/api/tts-quota', {cache: 'no-store'});
+        if (!res.ok) throw new Error('quota fetch not ok');
+        const data = (await res.json()) as {
+          dayKey?: string;
+          quota?: TtsQuotaSnapshot;
+        };
+        if (active && data?.quota) {
+          applyTtsQuotaUpdate(data.quota, data.dayKey);
+        }
+      } catch {
+        if (active && attempt < 3) {
+          retryTimer = window.setTimeout(() => {
+            void loadQuota(attempt + 1);
+          }, 1500);
+        }
+      }
+    };
+
+    void loadQuota(1);
+    const onWindowFocus = () => {
+      void refreshTtsQuota();
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [applyTtsQuotaUpdate, refreshTtsQuota]);
+
+  useEffect(() => {
+    setPendingQuotaConfirm(null);
+    void refreshTtsQuota();
+  }, [wizardStep, activeTab, refreshTtsQuota]);
 
   // Custom User Voice Recorder / Uploader & Style Profile state (Soru 4)
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
@@ -1762,46 +1916,105 @@ export default function App() {
     ],
   );
 
+  const activePreviewSample = useMemo(
+    () =>
+      resolveTopicPreviewSample({
+        scenes,
+        topicInput,
+        fallbackSampleText: selectedPreset.sampleText,
+        fallbackSampleTextEn: selectedPreset.sampleTextEn,
+        languageMode,
+      }),
+    [
+      scenes,
+      topicInput,
+      selectedPreset.sampleText,
+      selectedPreset.sampleTextEn,
+      languageMode,
+    ],
+  );
+
+  const getMatchingFreeNarratorPreset = useCallback(
+    (preset: NarratorPreset): NarratorPreset => {
+      const isFemale = /kadın|female|aoede|kore|leda|zephyr/i.test(
+        `${preset.id} ${preset.voiceName} ${preset.label} ${preset.description}`,
+      );
+      const targetId = isFemale ? 'neural_native_emel' : 'neural_native_tr';
+      return (
+        NARRATOR_PRESETS.find((p) => p.id === targetId) ??
+        NARRATOR_PRESETS.find((p) => p.engineMode === 'neural_free') ??
+        preset
+      );
+    },
+    [],
+  );
+
   const handleToggleVoiceSamplePreview = useCallback(
-    async (mode: 'narrator' | 'combo') => {
-      if (previewPlayingMode === mode) {
+    async (
+      mode: 'narrator' | 'combo',
+      options?: {skipQuotaConfirm?: boolean; presetOverride?: NarratorPreset},
+    ) => {
+      if (previewPlayingMode === mode && !options?.presetOverride) {
         stopTonePreview();
         return;
       }
 
-      const samplePhrase =
-        languageMode === 'en'
-          ? selectedPreset.sampleTextEn
-          : selectedPreset.sampleText;
+      const activePreset = options?.presetOverride ?? selectedPreset;
+      const samplePhrase = activePreviewSample.text;
       const effectiveStylePrompt =
         languageMode === 'en'
-          ? selectedPreset.stylePrompt.replace(
+          ? activePreset.stylePrompt.replace(
               /natural Turkish/gi,
               'natural English',
             )
-          : selectedPreset.stylePrompt;
+          : activePreset.stylePrompt;
 
+      const effectiveVoiceEngine = activePreset.engineMode ?? 'auto';
+      const cacheKey = `${effectiveVoiceEngine}:${languageMode}:${activePreset.id}:${activePreset.voiceName}:${samplePhrase.slice(0, 96)}`;
+
+      let audioDataUrl: string | undefined;
+      if (
+        effectiveVoiceEngine !== 'neural_free' &&
+        languageMode !== 'en' &&
+        activePreset.id === 'charon' &&
+        samplePhrase === DEFAULT_KINTSUGI_SCENES[0].voiceover.trim()
+      ) {
+        audioDataUrl = DEFAULT_SCENE_AUDIOS[1];
+      } else {
+        audioDataUrl = toneSampleCacheRef.current.get(cacheKey);
+      }
+
+      // Show live remaining/used quota BEFORE spending Gemini TTS quota
+      if (
+        !options?.skipQuotaConfirm &&
+        effectiveVoiceEngine !== 'neural_free' &&
+        !audioDataUrl
+      ) {
+        setIsCheckingQuota(true);
+        try {
+          const freshQuota = await refreshTtsQuota();
+          setPendingQuotaConfirm({
+            kind: 'preview',
+            mode,
+            anchor: mode === 'combo' ? 'step3-bottom' : 'step3-top',
+            quota: freshQuota,
+            sceneCount: 1,
+          });
+        } finally {
+          setIsCheckingQuota(false);
+        }
+        return;
+      }
+
+      setPendingQuotaConfirm(null);
       stopTonePreview();
       setIsPlaying(false);
       setMusicPreviewPlaying(false);
       setTonePreviewError(null);
 
       const ctx = ensureAudioContext();
-      const effectiveVoiceEngine = selectedPreset.engineMode ?? 'auto';
-      const cacheKey = `${effectiveVoiceEngine}:${languageMode}:${selectedPreset.id}:${selectedPreset.voiceName}:${effectiveStylePrompt.slice(0, 64)}`;
 
       try {
-        let audioDataUrl: string | undefined;
-        if (
-          effectiveVoiceEngine !== 'neural_free' &&
-          languageMode !== 'en' &&
-          selectedPreset.id === 'charon'
-        ) {
-          audioDataUrl = DEFAULT_SCENE_AUDIOS[1];
-        } else {
-          audioDataUrl = toneSampleCacheRef.current.get(cacheKey);
-        }
-
         if (!audioDataUrl) {
           setPreviewLoadingMode(mode);
           const ttsRes = await fetch('/api/generate-voiceover', {
@@ -1810,10 +2023,11 @@ export default function App() {
             body: JSON.stringify({
               scenes: [{id: 1, text: samplePhrase}],
               stylePrompt: effectiveStylePrompt,
-              voiceName: selectedPreset.voiceName,
-              presetId: selectedPreset.id,
+              voiceName: activePreset.voiceName,
+              presetId: activePreset.id,
               language: languageMode,
               voiceEngine: effectiveVoiceEngine,
+              isSamplePreview: true,
             }),
           });
           const ttsData = await parseApiJsonResponse<{
@@ -1824,7 +2038,11 @@ export default function App() {
             fallbackUsed?: boolean;
             fallbackReason?: string;
             batched?: boolean;
+            quota?: TtsQuotaSnapshot;
           }>(ttsRes, 'Ses önizlemesi üretilemedi.');
+          if (ttsData.quota) {
+            applyTtsQuotaUpdate(ttsData.quota);
+          }
           if (!ttsRes.ok) {
             throw new Error(ttsData.error || 'Ses önizlemesi üretilemedi.');
           }
@@ -1890,9 +2108,12 @@ export default function App() {
       }
     },
     [
+      activePreviewSample.text,
+      applyTtsQuotaUpdate,
       ensureAudioContext,
       languageMode,
       previewPlayingMode,
+      refreshTtsQuota,
       selectedPreset,
       stopTonePreview,
     ],
@@ -1998,7 +2219,11 @@ export default function App() {
           fallbackUsed?: boolean;
           fallbackReason?: string;
           batched?: boolean;
+          quota?: TtsQuotaSnapshot;
         }>(ttsRes, 'Hazır seslendirme yüklenemedi.');
+        if (ttsData.quota) {
+          applyTtsQuotaUpdate(ttsData.quota);
+        }
         if (!ttsRes.ok) {
           throw new Error(ttsData.error || 'Hazır seslendirme yüklenemedi.');
         }
@@ -2048,7 +2273,12 @@ export default function App() {
         setIsGeneratingVoice(false);
       }
     },
-    [languageMode, matchesDefaultKintsugiVoiceovers, whisperFinalScene],
+    [
+      applyTtsQuotaUpdate,
+      languageMode,
+      matchesDefaultKintsugiVoiceovers,
+      whisperFinalScene,
+    ],
   );
 
   const regenerateSingleSceneVoice = useCallback(
@@ -2105,7 +2335,11 @@ export default function App() {
           fallbackUsed?: boolean;
           fallbackReason?: string;
           batched?: boolean;
+          quota?: TtsQuotaSnapshot;
         }>(ttsRes, 'Sahne sesi güncellenemedi.');
+        if (ttsData.quota) {
+          applyTtsQuotaUpdate(ttsData.quota);
+        }
         if (!ttsRes.ok) {
           throw new Error(ttsData.error || 'Sahne sesi güncellenemedi.');
         }
@@ -2162,7 +2396,7 @@ export default function App() {
         }
       }
     },
-    [],
+    [applyTtsQuotaUpdate],
   );
 
   const rerenderFramesWithVisuals = useCallback(
@@ -2934,17 +3168,50 @@ export default function App() {
     setScriptPreparedFlag(true);
   };
 
-  const handleBuildNewVideo = async () => {
+  const handleBuildNewVideo = async (options?: {
+    skipQuotaConfirm?: boolean;
+    presetOverride?: NarratorPreset;
+  }) => {
+    const activePreset = options?.presetOverride ?? selectedPreset;
+    const isDefaultKintsugi =
+      scriptSourceMode === 'topic' &&
+      !scriptPreparedFlag &&
+      topicInput.trim().toLowerCase() === DEFAULT_KINTSUGI_TOPIC.toLowerCase();
+
+    const hasAllManualAudios =
+      scenes.length > 0 && scenes.every((sc) => Boolean(sceneAudios[sc.id]));
+
+    const willUseGeminiVoice =
+      !hasAllManualAudios &&
+      (activePreset.engineMode ?? 'auto') !== 'neural_free' &&
+      !(
+        (isDefaultKintsugi || matchesDefaultKintsugiVoiceovers(scenes)) &&
+        activePreset.id === 'charon'
+      );
+
+    // Show live remaining/used quota BEFORE starting video voiceover generation
+    if (!options?.skipQuotaConfirm && willUseGeminiVoice) {
+      setIsCheckingQuota(true);
+      try {
+        const freshQuota = await refreshTtsQuota();
+        setPendingQuotaConfirm({
+          kind: 'build',
+          anchor: 'step3-bottom',
+          quota: freshQuota,
+          sceneCount: scenes.length || 5,
+        });
+      } finally {
+        setIsCheckingQuota(false);
+      }
+      return;
+    }
+
+    setPendingQuotaConfirm(null);
     stopTonePreview();
     setIsPlaying(false);
     setMusicPreviewPlaying(false);
     setBuildError(null);
     setVoiceError(null);
-
-    const isDefaultKintsugi =
-      scriptSourceMode === 'topic' &&
-      !scriptPreparedFlag &&
-      topicInput.trim().toLowerCase() === DEFAULT_KINTSUGI_TOPIC.toLowerCase();
 
     let activeBuiltScenes = scenes;
 
@@ -2966,16 +3233,16 @@ export default function App() {
         activeBuiltScenes = prepared;
       }
 
-      const hasAllManualAudios =
+      const hasAllAudiosAfterPrep =
         activeBuiltScenes.length > 0 &&
         activeBuiltScenes.every((sc) => Boolean(sceneAudios[sc.id]));
 
-      if (!hasAllManualAudios) {
-        setBuildStatus(`${selectedPreset.label} ile dış ses hazırlanıyor...`);
+      if (!hasAllAudiosAfterPrep) {
+        setBuildStatus(`${activePreset.label} ile dış ses hazırlanıyor...`);
         try {
           await generateVoiceForScenes(
             activeBuiltScenes,
-            selectedPreset,
+            activePreset,
             isDefaultKintsugi,
           );
         } catch {
@@ -3149,10 +3416,14 @@ export default function App() {
 
     if (!isPlaying) {
       setScenePlaybackProgress(0);
+      setSceneAudioElapsedSec(undefined);
+      setActiveAudioTimeline(null);
       return;
     }
 
     setScenePlaybackProgress(0);
+    setSceneAudioElapsedSec(undefined);
+    setActiveAudioTimeline(null);
     const ctx = ensureAudioContext();
 
     const startProgressTracking = (durationSec: number) => {
@@ -3163,6 +3434,24 @@ export default function App() {
         const pct = Math.min(1, Math.max(0, (now - startedAt) / (safeDur * 1000)));
         setScenePlaybackProgress(pct);
         if (pct < 1) {
+          progressRafId = window.requestAnimationFrame(step);
+        }
+      };
+      progressRafId = window.requestAnimationFrame(step);
+    };
+
+    const startAudioClockTracking = (
+      scheduledStartCtxTime: number,
+      durationSec: number,
+    ) => {
+      const safeDur = Math.max(0.5, durationSec);
+      const step = () => {
+        if (cancelled) return;
+        const elapsed = Math.max(0, ctx.currentTime - scheduledStartCtxTime);
+        setSceneAudioElapsedSec(elapsed);
+        const pct = Math.min(1, elapsed / safeDur);
+        setScenePlaybackProgress(pct);
+        if (elapsed < safeDur + 0.08) {
           progressRafId = window.requestAnimationFrame(step);
         }
       };
@@ -3290,6 +3579,19 @@ export default function App() {
           }
           if (cancelled || !voiceGainRef.current) return;
 
+          const syncedText = (
+            activeScene.voiceover ||
+            activeScene.caption ||
+            ''
+          ).trim();
+          const timelineCacheKey = `${currentClipUrl}|${syncedText}`;
+          let wordTimeline = audioTimelineCacheRef.current.get(timelineCacheKey);
+          if (!wordTimeline && syncedText) {
+            wordTimeline = buildWordTimingsFromAudioBuffer(syncedText, buffer);
+            audioTimelineCacheRef.current.set(timelineCacheKey, wordTimeline);
+          }
+          setActiveAudioTimeline(wordTimeline ?? null);
+
           const source = ctx.createBufferSource();
           source.buffer = buffer;
           source.connect(voiceGainRef.current);
@@ -3299,8 +3601,9 @@ export default function App() {
               fallbackTimerRef.current = window.setTimeout(advanceScene, 450);
             }
           };
-          source.start(ctx.currentTime + 0.05);
-          startProgressTracking(buffer.duration);
+          const scheduledStart = ctx.currentTime + 0.05;
+          source.start(scheduledStart);
+          startAudioClockTracking(scheduledStart, buffer.duration);
         } catch {
           if (!cancelled) {
             startProgressTracking(activeScene.durationSec);
@@ -4283,6 +4586,177 @@ export default function App() {
     }
   };
 
+  const handleTriggerScenesVoiceover = async (options?: {
+    skipQuotaConfirm?: boolean;
+    presetOverride?: NarratorPreset;
+  }) => {
+    clearPendingSceneEditTimers();
+    const activePreset = options?.presetOverride ?? selectedPreset;
+    const targets =
+      staleVoiceSceneIds.length > 0
+        ? scenes.filter((s) => staleVoiceSceneIds.includes(s.id))
+        : scenes;
+    if (targets.length === 0) return;
+
+    if (
+      !options?.skipQuotaConfirm &&
+      (activePreset.engineMode ?? 'auto') !== 'neural_free'
+    ) {
+      setIsCheckingQuota(true);
+      try {
+        const freshQuota = await refreshTtsQuota();
+        setPendingQuotaConfirm({
+          kind: 'scenes',
+          anchor: 'scenes',
+          quota: freshQuota,
+          sceneCount: targets.length,
+        });
+      } finally {
+        setIsCheckingQuota(false);
+      }
+      return;
+    }
+
+    setPendingQuotaConfirm(null);
+    await generateVoiceForScenes(
+      targets,
+      activePreset,
+      false,
+      staleVoiceSceneIds.length > 0,
+    );
+  };
+
+  const renderPreVoiceoverQuotaCard = (
+    anchor: 'step3-top' | 'step3-bottom' | 'scenes',
+  ) => {
+    if (!pendingQuotaConfirm || pendingQuotaConfirm.anchor !== anchor) {
+      return null;
+    }
+    const q = pendingQuotaConfirm.quota;
+    const estimate = estimateVoiceoverQuotaCost({
+      action: pendingQuotaConfirm.kind,
+      engineMode: selectedPreset.engineMode ?? 'auto',
+      isCachedLocally: false,
+      sceneCount: pendingQuotaConfirm.sceneCount ?? scenes.length,
+      whisperFinalScene,
+    });
+    const resetCountdown = formatQuotaResetCountdownTr(q.resetAtIso);
+    const projectedRemaining = Math.max(0, q.remainingToday - estimate.minCost);
+    const projectedUsed = Math.min(q.dailyLimit, q.usedToday + estimate.minCost);
+    const matchingFreePreset = getMatchingFreeNarratorPreset(selectedPreset);
+
+    const runConfirmed = (presetOverride?: NarratorPreset) => {
+      if (presetOverride) {
+        setSelectedPreset(presetOverride);
+      }
+      if (pendingQuotaConfirm.kind === 'preview') {
+        void handleToggleVoiceSamplePreview(
+          pendingQuotaConfirm.mode ?? 'narrator',
+          {skipQuotaConfirm: true, presetOverride},
+        );
+      } else if (pendingQuotaConfirm.kind === 'build') {
+        void handleBuildNewVideo({skipQuotaConfirm: true, presetOverride});
+      } else {
+        void handleTriggerScenesVoiceover({
+          skipQuotaConfirm: true,
+          presetOverride,
+        });
+      }
+    };
+
+    return (
+      <div
+        data-testid="pre-voiceover-quota-confirm"
+        className={`mt-3 rounded-xl border p-3.5 text-xs ${
+          q.isExhausted
+            ? 'border-amber-700/50 bg-amber-50 text-amber-950'
+            : 'border-[#B8893A]/50 bg-[#FAF7F0] text-[#221F1C]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-stone-900">
+              Seslendirme Öncesi Kota Kontrolü
+            </span>
+            <span className="inline-flex items-center rounded-md border border-amber-700/40 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-amber-950">
+              {formatQuotaRemainingUsed(q.remainingToday, q.usedToday)}
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-stone-600">
+            Seçili Ses: {selectedPreset.label}
+          </span>
+        </div>
+
+        <p className="mt-1.5 leading-relaxed text-stone-700">
+          {q.isExhausted ? (
+            <>
+              Günlük Gemini 3.1 ses kotanız doldu ({q.usedToday}/{q.dailyLimit}{' '}
+              kullanıldı
+              {resetCountdown ? ` · Yenilenme: ~${resetCountdown}` : ''}).
+              Beklemeden <strong>0 kota</strong> harcayan{' '}
+              <strong>{matchingFreePreset.label}</strong> ile devam
+              edebilirsiniz.
+            </>
+          ) : (
+            <>
+              Bu işlem tahmini <strong>{estimate.costLabel}</strong> kullanır.
+              İşlem sonrası tahmini durum:{' '}
+              <strong className="font-mono">
+                {formatQuotaRemainingUsed(projectedRemaining, projectedUsed)}
+              </strong>
+              .
+            </>
+          )}
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {q.isExhausted ? (
+            <>
+              <button
+                type="button"
+                onClick={() => runConfirmed(matchingFreePreset)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#221F1C] px-3.5 py-1.5 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] cursor-pointer"
+              >
+                <span>{matchingFreePreset.label} ile Devam Et (0 Kota)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => runConfirmed()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+              >
+                <span>Yine de Dene</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => runConfirmed()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-800 cursor-pointer"
+              >
+                <span>Onayla ve Seslendir</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => runConfirmed(matchingFreePreset)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 cursor-pointer"
+              >
+                <span>Kotasız Sesle Devam Et (0 Kota)</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setPendingQuotaConfirm(null)}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-200/60 cursor-pointer"
+          >
+            İptal
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-[#F5F0E6] text-[#221F1C] selection:bg-[#B8893A]/25">
       {/* Top Bar Contract: Zero-scroll workspace tabs + primary action */}
@@ -4333,7 +4807,25 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              data-testid="header-tts-quota"
+              title={`Günlük Gemini 3.1 Ses Kotası — Kalan: ${ttsQuota.remainingToday}, Kullanılan: ${ttsQuota.usedToday} (Toplam: ${ttsQuota.dailyLimit})`}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 sm:px-2.5 font-mono text-[11px] font-medium tabular-nums whitespace-nowrap ${
+                ttsQuota.isExhausted
+                  ? 'border-amber-700/50 bg-amber-100/80 text-amber-950'
+                  : ttsQuota.remainingToday <= 3
+                    ? 'border-amber-600/40 bg-amber-50 text-amber-900'
+                    : 'border-[#221F1C]/15 bg-white/75 text-[#221F1C]'
+              }`}
+            >
+              <span>
+                {formatQuotaRemainingUsed(
+                  ttsQuota.remainingToday,
+                  ttsQuota.usedToday,
+                )}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => handleCopy(MASTER_PROMPT_TEMPLATE, 'header-prompt')}
@@ -5738,42 +6230,126 @@ export default function App() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-semibold text-stone-900">
-                            Soru 3: Videoyu hangi erkek seslendirmeci okusun?
+                            Soru 3: Videoyu hangi seslendirmeci okusun?
                           </p>
                           <p className="text-[11px] text-stone-500">
-                            Videonun ruhuna en uygun erkek seslendirmeni seç ve “Seslendirmeni Dinle” ile hemen dene.
+                            Videonun ruhuna en uygun sesi seç; “Seslendirmeni Dinle” doğrudan kendi senaryonun 1. sahnesini okur.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          disabled={previewLoadingMode !== 'none'}
-                          onClick={() =>
-                            void handleToggleVoiceSamplePreview('narrator')
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-[#FAF7F0] px-3 py-1.5 text-xs font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          {previewLoadingMode === 'narrator' ? (
-                            <>
-                              <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-800" />
-                              <span>Ses Hazırlanıyor...</span>
-                            </>
-                          ) : previewPlayingMode === 'narrator' ? (
-                            <>
-                              <Pause className="h-3.5 w-3.5 text-amber-800" />
-                              <span>Sesi Durdur</span>
-                            </>
-                          ) : (
-                            <>
-                              <Mic className="h-3.5 w-3.5 text-amber-800" />
-                              <span>Seslendirmeni Dinle</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            data-testid="step3-tts-quota"
+                            title={`Kalan: ${ttsQuota.remainingToday} / Kullanılan: ${ttsQuota.usedToday} (Günlük ${ttsQuota.dailyLimit} hak)`}
+                            className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                              ttsQuota.isExhausted
+                                ? 'border-amber-700/50 bg-amber-100/80 text-amber-950'
+                                : ttsQuota.remainingToday <= 3
+                                  ? 'border-amber-600/40 bg-amber-50 text-amber-900'
+                                  : 'border-stone-300 bg-white text-stone-800'
+                            }`}
+                          >
+                            {formatQuotaRemainingUsed(
+                              ttsQuota.remainingToday,
+                              ttsQuota.usedToday,
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={
+                              previewLoadingMode !== 'none' || isCheckingQuota
+                            }
+                            onClick={() =>
+                              void handleToggleVoiceSamplePreview('narrator')
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-[#FAF7F0] px-3 py-1.5 text-xs font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {previewLoadingMode === 'narrator' ||
+                            isCheckingQuota ? (
+                              <>
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-800" />
+                                <span>
+                                  {isCheckingQuota
+                                    ? 'Kota Kontrol Ediliyor...'
+                                    : 'Ses Hazırlanıyor...'}
+                                </span>
+                              </>
+                            ) : previewPlayingMode === 'narrator' ? (
+                              <>
+                                <Pause className="h-3.5 w-3.5 text-amber-800" />
+                                <span>Sesi Durdur</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic className="h-3.5 w-3.5 text-amber-800" />
+                                <span>Seslendirmeni Dinle</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {renderPreVoiceoverQuotaCard('step3-top')}
+
+                      {ttsQuota.isExhausted &&
+                        selectedPreset.engineMode !== 'neural_free' &&
+                        pendingQuotaConfirm?.anchor !== 'step3-top' && (
+                          <div
+                            data-testid="step3-quota-exhausted-banner"
+                            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-700/40 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
+                          >
+                            <span>
+                              <strong>
+                                {formatQuotaRemainingUsed(
+                                  ttsQuota.remainingToday,
+                                  ttsQuota.usedToday,
+                                )}
+                              </strong>{' '}
+                              — Günlük Gemini 3.1 kotası doldu
+                              {formatQuotaResetCountdownTr(ttsQuota.resetAtIso)
+                                ? ` (yenilenme: ~${formatQuotaResetCountdownTr(ttsQuota.resetAtIso)})`
+                                : ''}
+                              . Sıfır aksanlı Kotasız sesle hemen devam edebilirsiniz.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const freePreset =
+                                  getMatchingFreeNarratorPreset(selectedPreset);
+                                setSelectedPreset(freePreset);
+                                setPendingQuotaConfirm(null);
+                                stopTonePreview();
+                              }}
+                              className="rounded-lg bg-[#221F1C] px-2.5 py-1 text-[11px] font-medium text-[#F5F0E6] hover:bg-[#3D3832] cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              Kotasız Sese Geç (0 Kota)
+                            </button>
+                          </div>
+                        )}
+
+                      <div
+                        data-testid="topic-preview-quote"
+                        className="mt-2 rounded-lg border border-stone-200/80 bg-[#FAF7F0] px-3 py-2 text-[11px] text-stone-600"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-stone-800">
+                            {activePreviewSample.source === 'scene1'
+                              ? 'Dinlenecek Senaryo Metni (Sahne 01):'
+                              : 'Dinlenecek Konu Metni:'}
+                          </span>
+                          <span className="text-[10px] text-stone-500">
+                            {selectedPreset.engineMode === 'neural_free'
+                              ? 'Kotasız ses · 0 kota harcar'
+                              : 'İlk dinleme 1 kota harcar · Sahne 01 önbelleğe alındığı için videoda tekrar harcamaz'}
+                          </span>
+                        </div>
+                        <p className="mt-1 italic text-stone-700">
+                          “{activePreviewSample.text}”
+                        </p>
                       </div>
 
                       <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
                         Aşağıdan yalnızca <strong className="font-medium text-stone-700">tek bir seslendirici</strong> seçin.{' '}
-                        <span className="font-medium text-amber-900">Kotasız</span> sesler anında sınırsız çalışır; diğer sesler 5 sahneyi tek Gemini isteğinde (5x kota) üretir ve kota dolarsa otomatik olarak Vurucu Reels (William) yedeğine geçer.
+                        İlk 8 ses <span className="font-medium text-stone-800">Gemini 3.1 Studio</span> gerçek insan sesleridir (her biri farklı ses aktörüdür); en alttaki 2 <span className="font-medium text-amber-900">Kotasız</span> ses ise sıfır aksanlı saf Türkçe yedek motorudur.
                       </p>
 
                       {activeVoiceEngineInfo && (
@@ -5783,7 +6359,7 @@ export default function App() {
                           </span>
                           {activeVoiceEngineInfo.fallbackUsed && (
                             <span className="text-stone-500">
-                              · Gemini kotası dolu olduğu için Vurucu Reels yedeği devrede
+                              · Gemini günlük kotası dolu olduğu için Doğal Türkçe Neural yedeği devrede
                             </span>
                           )}
                         </div>
@@ -5791,7 +6367,7 @@ export default function App() {
 
                       <div
                         role="radiogroup"
-                        aria-label="Erkek seslendirmeci seçimi"
+                        aria-label="Seslendirmeci seçimi"
                         className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
                       >
                         {NARRATOR_PRESETS.map((preset) => {
@@ -5805,8 +6381,10 @@ export default function App() {
                               onClick={() => {
                                 const changed = selectedPreset.id !== preset.id;
                                 setSelectedPreset(preset);
+                                setPendingQuotaConfirm(null);
                                 stopTonePreview();
                                 setTonePreviewError(null);
+                                void refreshTtsQuota();
                                 if (changed) {
                                   clearPendingSceneEditTimers();
                                   setActiveVoiceEngineInfo(null);
@@ -6308,11 +6886,10 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            const sample =
-                              languageMode === 'en'
-                                ? selectedPreset.sampleTextEn
-                                : selectedPreset.sampleText;
-                            playBrowserSpeechPreview(sample, 'combo');
+                            playBrowserSpeechPreview(
+                              activePreviewSample.text,
+                              'combo',
+                            );
                           }}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-white px-3 py-1.5 text-xs font-medium text-stone-900 hover:bg-amber-50 cursor-pointer"
                         >
@@ -6334,6 +6911,8 @@ export default function App() {
                       </p>
                     )}
 
+                    {renderPreVoiceoverQuotaCard('step3-bottom')}
+
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">
                       <button
                         type="button"
@@ -6348,10 +6927,31 @@ export default function App() {
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2.5">
+                        <span
+                          data-testid="step3-bottom-tts-quota"
+                          title={`Kalan: ${ttsQuota.remainingToday} / Kullanılan: ${ttsQuota.usedToday} (Günlük ${ttsQuota.dailyLimit} hak)`}
+                          className={`inline-flex items-center rounded-lg border px-2.5 py-2 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                            ttsQuota.isExhausted
+                              ? 'border-amber-700/50 bg-amber-100/80 text-amber-950'
+                              : ttsQuota.remainingToday <= 3
+                                ? 'border-amber-600/40 bg-amber-50 text-amber-900'
+                                : 'border-stone-300 bg-white text-stone-800'
+                          }`}
+                        >
+                          {formatQuotaRemainingUsed(
+                            ttsQuota.remainingToday,
+                            ttsQuota.usedToday,
+                          )}
+                        </span>
+
                         <button
                           type="button"
-                          disabled={previewLoadingMode !== 'none'}
-                          onClick={() => void handleToggleVoiceSamplePreview('combo')}
+                          disabled={
+                            previewLoadingMode !== 'none' || isCheckingQuota
+                          }
+                          onClick={() =>
+                            void handleToggleVoiceSamplePreview('combo')
+                          }
                           className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-xs font-medium text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                         >
                           {previewLoadingMode === 'combo' ? (
@@ -6374,7 +6974,7 @@ export default function App() {
 
                         <button
                           type="button"
-                          disabled={isBuildingVideo}
+                          disabled={isBuildingVideo || isCheckingQuota}
                           onClick={() => void handleBuildNewVideo()}
                           className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-amber-800 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
@@ -6382,7 +6982,9 @@ export default function App() {
                           <span>
                             {isBuildingVideo
                               ? 'Video Hazırlanıyor...'
-                              : 'Videoyu & Postu Oluştur'}
+                              : isCheckingQuota
+                                ? 'Kota Kontrol Ediliyor...'
+                                : 'Videoyu & Postu Oluştur'}
                           </span>
                         </button>
                       </div>
@@ -6625,6 +7227,22 @@ export default function App() {
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span
+                data-testid="scenes-tts-quota"
+                title={`Kalan: ${ttsQuota.remainingToday} / Kullanılan: ${ttsQuota.usedToday} (Günlük ${ttsQuota.dailyLimit} hak)`}
+                className={`inline-flex items-center rounded-lg border px-2.5 py-2 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                  ttsQuota.isExhausted
+                    ? 'border-amber-700/50 bg-amber-100/80 text-amber-950'
+                    : ttsQuota.remainingToday <= 3
+                      ? 'border-amber-600/40 bg-amber-50 text-amber-900'
+                      : 'border-[#221F1C]/20 bg-white text-[#221F1C]'
+                }`}
+              >
+                {formatQuotaRemainingUsed(
+                  ttsQuota.remainingToday,
+                  ttsQuota.usedToday,
+                )}
+              </span>
               <button
                 type="button"
                 disabled={isDownloadingBatch || scenes.length === 0}
@@ -6640,20 +7258,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                disabled={isGeneratingVoice}
-                onClick={() => {
-                  clearPendingSceneEditTimers();
-                  const targets =
-                    staleVoiceSceneIds.length > 0
-                      ? scenes.filter((s) => staleVoiceSceneIds.includes(s.id))
-                      : scenes;
-                  void generateVoiceForScenes(
-                    targets,
-                    selectedPreset,
-                    false,
-                    staleVoiceSceneIds.length > 0,
-                  );
-                }}
+                disabled={isGeneratingVoice || isCheckingQuota}
+                onClick={() => void handleTriggerScenesVoiceover()}
                 className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   staleVoiceSceneIds.length > 0
                     ? 'bg-[#221F1C] text-[#F5F0E6] hover:bg-[#3D3832]'
@@ -6671,6 +7277,7 @@ export default function App() {
               </button>
             </div>
           </div>
+          {renderPreVoiceoverQuotaCard('scenes')}
           {batchDownloadNote && (
             <div className="mt-4 rounded-xl border border-[#B8893A]/40 bg-[#B8893A]/10 px-4 py-2.5 text-xs font-medium text-[#221F1C]">
               {batchDownloadNote}
@@ -7238,6 +7845,12 @@ export default function App() {
                           syncedText,
                           isPlaying ? scenePlaybackProgress : 0,
                           isPlaying ? 10 : 200,
+                          isPlaying && activeAudioTimeline
+                            ? {
+                                audioTimeline: activeAudioTimeline,
+                                audioElapsedSec: sceneAudioElapsedSec,
+                              }
+                            : undefined,
                         );
                         return (
                           <>

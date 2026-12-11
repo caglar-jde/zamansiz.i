@@ -6,6 +6,7 @@ import {
 } from './brandCardRenderer';
 import {
   detectAudioPeakStartOffset,
+  isPreTrimmedMusicUrl,
   getBarDurationSec,
   scheduleDarkwaveBars,
   type DarkwaveSynthOptions,
@@ -29,6 +30,7 @@ import {
   type VisualDensity,
 } from './sketchRenderer';
 import type {SceneMood, SceneSetting} from './sceneVisuals';
+import {getFaceParams, inferSceneEmotion} from './characterEmotion';
 import {
   buildWordTimingsFromAudioBuffer,
   resolveSyncedSubtitleState,
@@ -161,6 +163,8 @@ export function getActiveSubtitleChunk(
 export interface ActiveSubtitleState {
   words: string[];
   activeWordIndex: number;
+  /** How far the active word has been spoken (0..1), for the karaoke fill */
+  activeWordProgress: number;
   chunkProgress: number;
   chunkStartIndex: number;
 }
@@ -186,6 +190,38 @@ export function getActiveSubtitleState(
     audioTimeline: audioOptions?.audioTimeline,
     audioElapsedSec: audioOptions?.audioElapsedSec,
   });
+}
+
+const KARAOKE_SUNG_LIGHT = '#A27529';
+const KARAOKE_SUNG_DARK = '#D6A954';
+
+/** Soft width of the karaoke fill edge, as a share of the word width */
+const KARAOKE_EDGE = 0.18;
+
+function easeKaraoke(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Horizontal gradient that paints a word gold up to `progress` with a soft
+ * edge, leaving the rest in the resting text colour.
+ */
+function createKaraokeGradient(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  width: number,
+  progress: number,
+  sungColor: string,
+  restColor: string,
+): CanvasGradient {
+  const p = easeKaraoke(progress) * (1 + KARAOKE_EDGE);
+  const gradient = ctx.createLinearGradient(x, 0, x + Math.max(1, width), 0);
+  gradient.addColorStop(0, p > 0 ? sungColor : restColor);
+  gradient.addColorStop(Math.max(0, Math.min(1, p - KARAOKE_EDGE)), sungColor);
+  gradient.addColorStop(Math.max(0, Math.min(1, p)), restColor);
+  gradient.addColorStop(1, p >= 1 + KARAOKE_EDGE - 1e-6 ? sungColor : restColor);
+  return gradient;
 }
 
 /**
@@ -226,7 +262,11 @@ function drawSyncedGoldSubtitleBlock(options: {
   const trimmed = text.trim();
   if (!trimmed) return 0;
 
-  const {words: chunkWords, activeWordIndex} = getActiveSubtitleState(
+  const {
+    words: chunkWords,
+    activeWordIndex,
+    activeWordProgress,
+  } = getActiveSubtitleState(
     trimmed,
     speechProgress,
     10,
@@ -260,31 +300,28 @@ function drawSyncedGoldSubtitleBlock(options: {
       const wordW = ctx.measureText(word).width;
       const isCurrentWord = runningWordIdx === activeWordIndex;
       const isSpokenWord = runningWordIdx < activeWordIndex;
+      const sungColor = isDarkBg ? KARAOKE_SUNG_DARK : KARAOKE_SUNG_LIGHT;
+      const restColor = isDarkBg ? '#F5F0E6' : '#221F1C';
+
+      ctx.shadowColor = isDarkBg
+        ? 'rgba(0, 0, 0, 0.72)'
+        : 'rgba(245, 240, 230, 0.85)';
+      ctx.shadowBlur = 8;
 
       if (isCurrentWord) {
-        ctx.save();
-        ctx.fillStyle = isDarkBg
-          ? 'rgba(184, 137, 58, 0.28)'
-          : 'rgba(184, 137, 58, 0.20)';
-        ctx.beginPath();
-        ctx.roundRect(cursorX - 6, lineY - 3, wordW + 12, lineHeight - 6, 8);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.shadowColor = isCurrentWord
-        ? 'rgba(184, 137, 58, 0.45)'
-        : isDarkBg
-          ? 'rgba(0, 0, 0, 0.72)'
-          : 'rgba(245, 240, 230, 0.85)';
-      ctx.shadowBlur = isCurrentWord ? 12 : 8;
-
-      if (isCurrentWord) {
-        ctx.fillStyle = isDarkBg ? '#D6A954' : '#B8893A';
+        // Karaoke fill: gold flows across the letters left to right with a soft edge
+        ctx.fillStyle = createKaraokeGradient(
+          ctx,
+          cursorX,
+          wordW,
+          activeWordProgress,
+          sungColor,
+          restColor,
+        );
       } else if (isSpokenWord) {
-        ctx.fillStyle = isDarkBg ? '#C69A4B' : '#946C28';
+        ctx.fillStyle = sungColor;
       } else {
-        ctx.fillStyle = isDarkBg ? '#F5F0E6' : '#221F1C';
+        ctx.fillStyle = restColor;
       }
 
       ctx.fillText(word, cursorX, lineY);
@@ -463,6 +500,14 @@ export async function exportVerticalMp4Video(
     loadImage(brandLogoUrl),
   ]);
 
+  const sceneEmotions = scenes.map((sc, i) =>
+    inferSceneEmotion({
+      text: (sc.voiceover && sc.voiceover.trim()) || sc.caption,
+      mood: sc.mood,
+      isFinalScene: i === scenes.length - 1,
+    }),
+  );
+
   const decodeCtx = new AudioContext();
   try {
     const sceneBuffers: Array<AudioBuffer | null> =
@@ -555,7 +600,8 @@ export async function exportVerticalMp4Video(
           extSource.buffer = externalMusicBuffer;
           extSource.loop = true;
           const peakOffset =
-            synthOptions.startAtPeak !== false
+            synthOptions.startAtPeak !== false &&
+            !isPreTrimmedMusicUrl(synthOptions.externalAudioUrl)
               ? detectAudioPeakStartOffset(externalMusicBuffer)
               : 0;
           const safeOffset =
@@ -675,6 +721,8 @@ export async function exportVerticalMp4Video(
       const sc = scenes[idx];
       const img = images[idx];
       const useProc = Boolean(sc.pose && sc.prop);
+      // the hero's face follows what the narrator is saying in this scene
+      const sceneFeeling = sceneEmotions[idx];
 
       targetCtx.fillStyle = isDarkTheme ? '#141312' : '#F5F0E6';
       targetCtx.fillRect(0, 0, width, height);
@@ -703,6 +751,7 @@ export async function exportVerticalMp4Video(
             height,
             sceneProgress: segProgress,
             sceneIndex: idx,
+            face: sceneFeeling ? getFaceParams(sceneFeeling, segProgress, globalElapsed) : undefined,
           },
           globalElapsed,
         );

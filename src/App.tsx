@@ -24,6 +24,7 @@ import {
   PenLine,
   Play,
   RefreshCw,
+  Sparkles,
   RotateCcw,
   Search,
   Share2,
@@ -38,6 +39,7 @@ import {
   getDefaultBpmForGenre,
   LiveDarkwavePlayer,
   renderDarkwaveTrackWav,
+  MUSIC_CLIP_DURATION_SEC,
   type MusicGenre,
 } from './utils/darkwaveSynth';
 import {
@@ -56,6 +58,7 @@ import {
   sanitizeAlternativeTitles,
 } from './utils/trendingTitles';
 import {parseApiJsonResponse} from './utils/safeFetchJson';
+import {CAROUSEL_ANGLES, type CarouselAngleId} from './utils/carouselAngles';
 import {BrandCardCanvas} from './components/BrandCardCanvas';
 import {SocialPublishCopyPanel} from './components/SocialPublishCopyPanel';
 import {InstagramPublishPanel} from './components/InstagramPublishPanel';
@@ -119,16 +122,24 @@ import {
   computeTtsQuotaSnapshot,
   createEmptyQuotaState,
   estimateVoiceoverQuotaCost,
-  formatQuotaRemainingUsed,
+  formatRemainingQuota,
   formatQuotaResetCountdownTr,
   getPacificDayKey,
   mergeTtsQuotaSnapshots,
-  resolveTopicPreviewSample,
   TTS_QUOTA_STORAGE_KEY,
   type StoredTtsQuotaRecord,
   type TtsQuotaSnapshot,
 } from './utils/ttsQuotaTracker';
 import {toEnglishAsciiSlug} from './utils/filenameUtils';
+import {
+  getFaceParams,
+  inferSceneEmotion,
+  type SceneEmotion,
+} from './utils/characterEmotion';
+import {
+  estimateElevenLabsCredits,
+  formatElevenLabsCredits,
+} from './utils/elevenLabsTts';
 import {
   buildCarouselZipFilename,
   buildScenesZipFilename,
@@ -145,8 +156,7 @@ type WorkspaceTabId =
   | 'scenes'
   | 'preview'
   | 'carousel'
-  | 'archive'
-  | 'template';
+  | 'archive';
 
 function normalizeTopicKey(topic: string): string {
   return topic.trim().toLocaleLowerCase('tr-TR');
@@ -284,7 +294,7 @@ interface NarratorPreset {
   stylePrompt: string;
   sampleText: string;
   sampleTextEn: string;
-  engineMode?: 'auto' | 'neural_free';
+  engineMode?: 'auto' | 'neural_free' | 'elevenlabs';
 }
 
 const DEFAULT_KINTSUGI_TOPIC = 'Kintsugi: Kırılan Yerlerinden Altınla Birleşmek';
@@ -312,8 +322,10 @@ interface TrendingSourceLink {
   uri: string;
 }
 
+type TrendingFilterId = 'all' | 'japon' | ThemeCategory;
+
 const TRENDING_FILTER_OPTIONS: Array<{
-  id: 'all' | ThemeCategory;
+  id: TrendingFilterId;
   label: string;
 }> = [
   {id: 'all', label: 'Tümü'},
@@ -321,6 +333,7 @@ const TRENDING_FILTER_OPTIONS: Array<{
   {id: 'filozof', label: 'Filozof'},
   {id: 'psikoloji', label: 'Psikoloji'},
   {id: 'iliskiler', label: 'İlişkiler'},
+  {id: 'japon', label: 'Japon Kavramları'},
 ];
 
 function formatRelativeTimeTr(isoDate: string | null): string {
@@ -422,61 +435,48 @@ const NARRATOR_PRESETS: NarratorPreset[] = [
       'As long as you run from pain, you stay small; the moment you shoulder it, your direction shifts.',
   },
   {
-    id: 'aoede_poetic',
-    voiceName: 'Aoede',
-    label: 'Duygusal & Şiirsel Kadın (Aoede)',
-    toneTag: 'Edebi & Naif',
+    id: 'eleven_george',
+    voiceName: 'Charon',
+    label: 'ElevenLabs · George',
+    toneTag: 'Kredili · Hikâye Anlatıcısı',
     description:
-      'Yumuşak, şiirsel, kalbe dokunan ve doğal vurgulu kadın anlatıcı',
+      'Sıcak, sürükleyici hikâye anlatıcısı erkek ses; doğal fısıltı yapar',
     stylePrompt:
-      'Speak in natural Turkish with a warm, poetic, emotionally resonant female storytelling voice — gentle cadence and tender clarity.',
+      'Speak in natural, warm Turkish with clear, unhurried human cadence.',
     sampleText:
-      'Rüzgârın savurduğu yaprak bile toprağa düşerken kendi hikâyesini fısıldar.',
+      'Herkes bir şeyleri kaybeder; asıl mesele, ne kadar süre aradığındır.',
     sampleTextEn:
-      'Even a leaf carried by the wind whispers its own story as it touches the earth.',
+      'Everyone loses something; what matters is how long you keep searching.',
+    engineMode: 'elevenlabs',
   },
   {
-    id: 'sulafat_clear',
-    voiceName: 'Sulafat',
-    label: 'Sıcak & Duru Kadın (Sulafat)',
-    toneTag: 'İçten & Berrak',
+    id: 'eleven_adam',
+    voiceName: 'Charon',
+    label: 'ElevenLabs · Adam',
+    toneTag: 'Kredili · Sert & Kararlı',
     description:
-      'Sade, berrak, huzurlu ve yapaylıktan uzak doğal kadın sesi',
+      'Baskın, kararlı ve güçlü erkek ses; vurucu girişlere uygun, doğal fısıltı yapar',
     stylePrompt:
-      'Speak in natural Turkish with a warm, heartfelt, crystal-clear female storytelling voice — natural breathing and calm sincerity.',
+      'Speak in natural, warm Turkish with clear, unhurried human cadence.',
     sampleText:
-      'Şu an bunları dinliyorsan, belki de kendine karşı biraz daha şefkatli olmanın vakti gelmiştir.',
+      'Korktuğun şey, çoğu zaman büyüdüğün yerdir.',
     sampleTextEn:
-      'If you are listening to this right now, perhaps it is time to be a little gentler with yourself.',
+      'What you fear is often where you grow.',
+    engineMode: 'elevenlabs',
   },
   {
-    id: 'neural_native_tr',
+    id: 'neural_multi_giuseppe',
     voiceName: 'Enceladus',
-    label: 'Doğal Türkçe · Ahmet (Kotasız)',
-    toneTag: 'Sınırsız · Sıfır Aksan',
+    label: 'Çok Dilli · Giuseppe (Kotasız)',
+    toneTag: 'Sınırsız · Derin & Duygusal',
     description:
-      'Yabancı aksansız, saf İstanbul Türkçesiyle anında sınırsız çalışan erkek ses',
+      'Derin, duygusal ve tiyatral erkek ses; Türkçeyi hafif yabancı aksanla okur',
     stylePrompt:
-      'Speak in natural, warm Istanbul Turkish with clear, unhurried human cadence.',
+      'Speak in natural, warm Turkish with clear, unhurried human cadence.',
     sampleText:
-      'Bazen kaybetmekten korktuğun şey, seni yerinde tutan tek zincirdir.',
+      'Kırıldığın yer, ışığın içeri girdiği yerdir.',
     sampleTextEn:
-      'Sometimes the very thing you fear losing is the only chain holding you back.',
-    engineMode: 'neural_free',
-  },
-  {
-    id: 'neural_native_emel',
-    voiceName: 'Aoede',
-    label: 'Doğal Türkçe · Emel (Kotasız)',
-    toneTag: 'Sınırsız · Saf Türkçe',
-    description:
-      'Yabancı aksansız, akıcı ve duygusal İstanbul Türkçesiyle sınırsız kadın ses',
-    stylePrompt:
-      'Speak in natural, warm Istanbul Turkish with tender female storytelling cadence.',
-    sampleText:
-      'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
-    sampleTextEn:
-      'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
+      'The place where you broke is where the light gets in.',
     engineMode: 'neural_free',
   },
 ];
@@ -766,17 +766,18 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
   },
 ];
 
-const MASTER_PROMPT_TEMPLATE = `Zamansız'ı (@zamansiz.i) tarzında dikey (9:16 Reels/Shorts) felsefe ve hayat dersi videoları ile bağlantılı 4:5 kaydırmalı görsel postlar üreten etkileşimli bir Video Stüdyosu oluştur.
+// The app opens with an empty project: the 5-scene skeleton (timing and
+// visuals) without any script text, so nothing from the Kintsugi demo is prefilled.
+const BLANK_STARTER_SCENES: StoryScene[] = DEFAULT_KINTSUGI_SCENES.map((s) => ({
+  ...s,
+  title: '',
+  caption: '',
+  captionSecondary: undefined,
+  voiceover: '',
+  carouselHeadline: '',
+  carouselSummary: '',
+}));
 
-1. BAŞLANGIÇ SİHİRBAZI (SEKME TABANLI AKIŞ):
-- Adım 1 (Konu & Metin): Canlı trend konulardan seçtir, kendi konusunu yazdır veya hazır metin/dosya yüklet; 5 sahnelik senaryoyu ekran yazısı ve anlatıcı metni birebir aynı olacak şekilde oluştur.
-- Adım 2 (Hook & Dinamik Sahne Akışı): Konuyla bağlantılı 3 giriş kancası (Merak Uyandıran Soru / Filozof Alıntısı / Sert Yüzleşme) seçtir. Her sahnenin mekânını, figürünü ve sembolik objesini dinamik üret; çıkış dilini seçtir.
-- Adım 3 (Net Stüdyo Sesi & Telifsiz Müzik): Pürüzsüz kristal netlikte anlatıcı sesi (Kore) ve telifsiz arka plan müziği seçtir; "Sesi Dinle" butonuyla kombinasyonu dinlet.
-- Adım 4 (Altın Vurgulu Senkron Altyazı & Intro/Outro): Anlatıcı okurken metni Mat Eskitilmiş Altın (#B8893A) tonla kelime kelime vurgula; sessiz marka açılışı ve müzik yükselişli outro ekle.
-
-2. ÜRETİM, 1080p MP4 & TOPLU ZIP İNDİRME:
-- 9:16 (1080x1920 H.264/AAC .mp4) video + @zamansiz.i imzalı 7 slaytlık 4:5 (1080x1350) Kaydırmalı Görsel Post ve maksimum 5 popüler hashtag üret.
-- Tüm indirmelerde İngilizce dosya adları ve mobil uyumlu tek seferde ZIP paketleme kullan.`;
 
 function ReferenceImage({
   src,
@@ -852,6 +853,7 @@ function AnimatedSceneCanvas({
     density: VisualDensity;
     sceneIndex?: number;
     lastProgress: number;
+    emotion?: SceneEmotion;
   } | null>(null);
   const outgoingSceneMetaRef = useRef<{
     sceneId: number;
@@ -864,6 +866,7 @@ function AnimatedSceneCanvas({
     density: VisualDensity;
     sceneIndex?: number;
     lastProgress: number;
+    emotion?: SceneEmotion;
   } | null>(null);
   const transitionStartMsRef = useRef<number | null>(null);
   const sceneProgressRef = useRef<number | undefined>(sceneProgress);
@@ -962,6 +965,12 @@ function AnimatedSceneCanvas({
       density,
       sceneIndex: sceneIndexRef.current,
       lastProgress: sceneProgressRef.current ?? 0.45,
+      // the hero's feeling comes from what is narrated in this scene
+      emotion: inferSceneEmotion({
+        text: scene.voiceover || scene.caption || '',
+        mood: scene.mood,
+        isFinalScene: scene.id === 5 || sceneIndexRef.current === 4,
+      }),
     };
 
     const drawLayerFromMeta = (
@@ -977,6 +986,7 @@ function AnimatedSceneCanvas({
         density: VisualDensity;
         sceneIndex?: number;
         lastProgress: number;
+        emotion?: SceneEmotion;
       },
       liveProgress: number | undefined,
       timeSec: number,
@@ -1019,6 +1029,9 @@ function AnimatedSceneCanvas({
             height,
             sceneProgress: liveProgress,
             sceneIndex: meta.sceneIndex,
+            face: meta.emotion
+              ? getFaceParams(meta.emotion, progressVal, timeSec)
+              : undefined,
           },
           timeSec,
         );
@@ -1159,6 +1172,9 @@ function AnimatedSceneCanvas({
   );
 }
 
+/** Level used when a music track is played on its own (not mixed under the narrator) */
+const MUSIC_SOLO_PREVIEW_VOLUME = 0.85;
+
 export default function App() {
   // Active top-level workspace tab (zero-scroll single-tab rendering)
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('wizard');
@@ -1171,10 +1187,25 @@ export default function App() {
 
   // Wizard & Project State (Scenario-First 4-Step Flow)
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(1);
+  // When the wizard moves to another step, bring the step tabs (the start of the
+  // new step) to the top of the screen instead of leaving the page scrolled down.
+  const wizardNavRef = useRef<HTMLDivElement | null>(null);
+  const previousWizardStepRef = useRef(wizardStep);
+  useEffect(() => {
+    if (previousWizardStepRef.current === wizardStep) return;
+    previousWizardStepRef.current = wizardStep;
+    const nav = wizardNavRef.current;
+    if (!nav || typeof window === 'undefined') return;
+    const stickyHeader = document.querySelector('header');
+    const headerOffset =
+      (stickyHeader?.getBoundingClientRect().height ?? 0) + 12;
+    const navTop = nav.getBoundingClientRect().top + window.scrollY - headerOffset;
+    window.scrollTo({top: Math.max(0, navTop), behavior: 'smooth'});
+  }, [wizardStep]);
   const [scriptSourceMode, setScriptSourceMode] = useState<
     'topic' | 'write' | 'file'
   >('topic');
-  const [topicInput, setTopicInput] = useState<string>(DEFAULT_KINTSUGI_TOPIC);
+  const [topicInput, setTopicInput] = useState<string>('');
   const [customScriptInput, setCustomScriptInput] = useState<string>('');
   const [attachedScriptFile, setAttachedScriptFile] = useState<{
     name: string;
@@ -1186,12 +1217,12 @@ export default function App() {
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [scriptPreparedFlag, setScriptPreparedFlag] = useState(false);
 
-  const [videoTitle, setVideoTitle] = useState<string>(DEFAULT_KINTSUGI_TOPIC);
+  const [videoTitle, setVideoTitle] = useState<string>('');
   const [category, setCategory] = useState<ThemeCategory>('hayat_dersi');
   const [hookStyle, setHookStyle] = useState<HookStyle>('question');
   const [topicHooks, setTopicHooks] = useState<
     Record<HookStyle, TopicHookVariant> | null
-  >(DEFAULT_KINTSUGI_HOOKS);
+  >(null);
   const [isGeneratingHooks, setIsGeneratingHooks] = useState<boolean>(false);
   const [hooksError, setHooksError] = useState<string | null>(null);
   const [visualDensity, setVisualDensity] = useState<VisualDensity>('dynamic');
@@ -1204,7 +1235,7 @@ export default function App() {
     null,
   );
   const [languageMode, setLanguageMode] = useState<OutputLanguageMode>('tr');
-  const [scenes, setScenes] = useState<StoryScene[]>(DEFAULT_KINTSUGI_SCENES);
+  const [scenes, setScenes] = useState<StoryScene[]>(BLANK_STARTER_SCENES);
   const [isBuildingVideo, setIsBuildingVideo] = useState(false);
   const [buildStatus, setBuildStatus] = useState<string>('');
   const [buildError, setBuildError] = useState<string | null>(null);
@@ -1221,9 +1252,8 @@ export default function App() {
     null,
   );
   const [trendingGrounded, setTrendingGrounded] = useState<boolean>(false);
-  const [trendingCategoryFilter, setTrendingCategoryFilter] = useState<
-    'all' | ThemeCategory
-  >('all');
+  const [trendingCategoryFilter, setTrendingCategoryFilter] =
+    useState<TrendingFilterId>('all');
   const [isLoadingTrends, setIsLoadingTrends] = useState<boolean>(false);
   const [trendsError, setTrendsError] = useState<string | null>(null);
   const [, setClockTick] = useState<number>(0);
@@ -1283,9 +1313,7 @@ export default function App() {
   const [isGeneratingCarousel, setIsGeneratingCarousel] = useState(false);
   const [customReflectionQuestion, setCustomReflectionQuestion] =
     useState<string>('');
-  const [videoSubtitle, setVideoSubtitle] = useState<string>(
-    'Bazen en derin parıltı, tam da kırıldığımız yerden sızar.',
-  );
+  const [videoSubtitle, setVideoSubtitle] = useState<string>('');
   const [aiSocialCopy, setAiSocialCopy] = useState<AiSocialCopyPayload | null>(
     null,
   );
@@ -1293,6 +1321,27 @@ export default function App() {
   const [customCarouselCaption, setCustomCarouselCaption] =
     useState<string>('');
   const [customHashtagsText, setCustomHashtagsText] = useState<string>('');
+  // Carousel written from a different angle than the Reels (same topic)
+  const [carouselAngle, setCarouselAngle] = useState<CarouselAngleId>('deep_dive');
+  const [appliedCarouselAngle, setAppliedCarouselAngle] =
+    useState<CarouselAngleId | null>(null);
+  const [isRewritingCarousel, setIsRewritingCarousel] = useState<boolean>(false);
+  const [carouselAngleError, setCarouselAngleError] = useState<string | null>(null);
+  const [carouselCoverOverride, setCarouselCoverOverride] = useState<{
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const [carouselOriginalBackup, setCarouselOriginalBackup] = useState<{
+    fields: Array<{id: number; carouselHeadline?: string; carouselSummary?: string}>;
+    reflectionQuestion: string;
+    carouselCaption: string;
+  } | null>(null);
+  const resetCarouselAngleState = () => {
+    setAppliedCarouselAngle(null);
+    setCarouselAngleError(null);
+    setCarouselCoverOverride(null);
+    setCarouselOriginalBackup(null);
+  };
 
   // Default to warm natural storytelling voiceover (Enceladus / Native Turkish fallback)
   const [selectedPreset, setSelectedPreset] = useState<NarratorPreset>(
@@ -1327,7 +1376,7 @@ export default function App() {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
   const [activeVoiceEngineInfo, setActiveVoiceEngineInfo] = useState<{
-    engine: 'gemini' | 'neural_free';
+    engine: 'gemini' | 'neural_free' | 'elevenlabs';
     label: string;
     fallbackUsed?: boolean;
     fallbackReason?: string;
@@ -1417,6 +1466,34 @@ export default function App() {
     }
   });
   const [isCheckingQuota, setIsCheckingQuota] = useState(false);
+  const [elevenLabsStatus, setElevenLabsStatus] = useState<{
+    configured: boolean;
+    remaining: number | null;
+    limit: number | null;
+    resetAtIso: string | null;
+    error?: string;
+  } | null>(null);
+  const refreshElevenLabsStatus = useCallback(async () => {
+    try {
+      const r = await fetch('/api/elevenlabs-status', {cache: 'no-store'});
+      if (r.ok) setElevenLabsStatus(await r.json());
+    } catch {
+      // offline: keep the last known value
+    }
+  }, []);
+  useEffect(() => {
+    void refreshElevenLabsStatus();
+  }, [refreshElevenLabsStatus]);
+  const elevenLabsQuotaText =
+    elevenLabsStatus?.configured && elevenLabsStatus.remaining != null
+      ? `ElevenLabs Kota: ${formatElevenLabsCredits(elevenLabsStatus.remaining)}`
+      : null;
+  const renderQuotaLines = () => (
+    <span className="flex flex-col items-start leading-tight">
+      <span>{formatRemainingQuota(ttsQuota.remainingToday)}</span>
+      {elevenLabsQuotaText && <span>{elevenLabsQuotaText}</span>}
+    </span>
+  );
   const [pendingQuotaConfirm, setPendingQuotaConfirm] = useState<{
     kind: 'preview' | 'build' | 'scenes';
     mode?: 'narrator' | 'combo';
@@ -1537,8 +1614,28 @@ export default function App() {
   const activeScene = scenes[activeSceneIndex] ?? scenes[0];
   const generatedCount = Object.keys(sceneAudios).length;
   const activePalette = THEME_PALETTES[category];
+  // Library tracks come as a short server-cut clip (peak or start), not the full song
   const activeExternalMusicUrl =
-    customMusicTrack?.url ?? selectedOnlineTrack?.proxyUrl;
+    customMusicTrack?.url ??
+    (selectedOnlineTrack
+      ? `${selectedOnlineTrack.proxyUrl}&clip=${startMusicAtPeak ? 'peak' : 'start'}`
+      : undefined);
+
+  // Built-in synth genres (e.g. Jakuzi-style darkwave) are rendered once in the background
+  // as soon as they are chosen, so play starts instantly and never stutters.
+  useEffect(() => {
+    if (!musicEnabled || activeExternalMusicUrl) return;
+    const id = window.setTimeout(() => {
+      LiveDarkwavePlayer.prewarm(sharedAudioCtxRef.current?.sampleRate ?? 48000, {
+        genre: musicGenre,
+        bpm: synthBpm,
+        filterCutoff: synthCutoff,
+        includeDrums,
+      });
+    }, 1200);
+    return () => window.clearTimeout(id);
+  }, [musicEnabled, activeExternalMusicUrl, musicGenre, synthBpm, synthCutoff, includeDrums]);
+
   const activeMusicLabel = !musicEnabled
     ? 'Müziksiz'
     : customMusicTrack
@@ -1630,8 +1727,8 @@ export default function App() {
     let cancelled = false;
     setIsGeneratingCarousel(true);
     void renderCarouselSlides({
-      videoTitle,
-      coverSubtitle: videoSubtitle,
+      videoTitle: carouselCoverOverride?.title || videoTitle,
+      coverSubtitle: carouselCoverOverride?.subtitle || videoSubtitle,
       category,
       density: visualDensity,
       languageMode,
@@ -1670,6 +1767,7 @@ export default function App() {
     visualDensity,
     languageMode,
     effectiveReflectionQuestion,
+    carouselCoverOverride,
   ]);
 
   const fullScriptText = scenes
@@ -1699,10 +1797,7 @@ export default function App() {
       trendingTopics
         .filter((item) => {
           const norm = normalizeTopicKey(item.topic);
-          return (
-            !archivedTopicKeys.has(norm) &&
-            !norm.includes('kintsugi')
-          );
+          return !archivedTopicKeys.has(norm);
         })
         .map((item) => ({
           ...item,
@@ -1729,7 +1824,7 @@ export default function App() {
   const fetchTrendingTopics = useCallback(
     async (options?: {
       forceRefresh?: boolean;
-      categoryOverride?: 'all' | ThemeCategory;
+      categoryOverride?: TrendingFilterId;
       languageOverride?: OutputLanguageMode;
     }) => {
       const targetFilter =
@@ -1916,30 +2011,25 @@ export default function App() {
     ],
   );
 
+  // Voice previews read each voice's own fixed sample sentence. The server keeps
+  // that clip permanently, so every Gemini voice costs quota only on its very
+  // first preview and is free afterwards.
   const activePreviewSample = useMemo(
-    () =>
-      resolveTopicPreviewSample({
-        scenes,
-        topicInput,
-        fallbackSampleText: selectedPreset.sampleText,
-        fallbackSampleTextEn: selectedPreset.sampleTextEn,
-        languageMode,
-      }),
-    [
-      scenes,
-      topicInput,
-      selectedPreset.sampleText,
-      selectedPreset.sampleTextEn,
-      languageMode,
-    ],
+    () => ({
+      text:
+        languageMode === 'en'
+          ? selectedPreset.sampleTextEn
+          : selectedPreset.sampleText,
+      source: 'preset' as const,
+    }),
+    [selectedPreset.sampleText, selectedPreset.sampleTextEn, languageMode],
   );
 
   const getMatchingFreeNarratorPreset = useCallback(
     (preset: NarratorPreset): NarratorPreset => {
-      const isFemale = /kadın|female|aoede|kore|leda|zephyr/i.test(
-        `${preset.id} ${preset.voiceName} ${preset.label} ${preset.description}`,
-      );
-      const targetId = isFemale ? 'neural_native_emel' : 'neural_native_tr';
+      // The only free narrator left is Giuseppe
+      void preset;
+      const targetId = 'neural_multi_giuseppe';
       return (
         NARRATOR_PRESETS.find((p) => p.id === targetId) ??
         NARRATOR_PRESETS.find((p) => p.engineMode === 'neural_free') ??
@@ -1960,7 +2050,8 @@ export default function App() {
       }
 
       const activePreset = options?.presetOverride ?? selectedPreset;
-      const samplePhrase = activePreviewSample.text;
+      const samplePhrase =
+        languageMode === 'en' ? activePreset.sampleTextEn : activePreset.sampleText;
       const effectiveStylePrompt =
         languageMode === 'en'
           ? activePreset.stylePrompt.replace(
@@ -1971,6 +2062,15 @@ export default function App() {
 
       const effectiveVoiceEngine = activePreset.engineMode ?? 'auto';
       const cacheKey = `${effectiveVoiceEngine}:${languageMode}:${activePreset.id}:${activePreset.voiceName}:${samplePhrase.slice(0, 96)}`;
+      const sampleRequestBody = {
+        scenes: [{id: 1, text: samplePhrase}],
+        stylePrompt: effectiveStylePrompt,
+        voiceName: activePreset.voiceName,
+        presetId: activePreset.id,
+        language: languageMode,
+        voiceEngine: effectiveVoiceEngine,
+        isSamplePreview: true,
+      };
 
       let audioDataUrl: string | undefined;
       if (
@@ -1982,6 +2082,83 @@ export default function App() {
         audioDataUrl = DEFAULT_SCENE_AUDIOS[1];
       } else {
         audioDataUrl = toneSampleCacheRef.current.get(cacheKey);
+      }
+
+      // "Sesi Dinle" with music: once the script is voiced, play the real narration of
+      // all scenes back to back (not the 3-second sample sentence). Costs nothing.
+      const scriptIsVoiced =
+        mode === 'combo' &&
+        !options?.presetOverride &&
+        scenes.length > 0 &&
+        scenes.every((s) => Boolean(sceneAudios[s.id])) &&
+        getStaleVoiceSceneIds(scenes, sceneAudios, voicedSceneTexts).length === 0;
+      if (scriptIsVoiced) {
+        const scriptKey = `script-narration:${scenes
+          .map((s) => `${s.id}:${sceneAudios[s.id].length}:${sceneAudios[s.id].slice(-32)}`)
+          .join('|')}`;
+        if (!decodedCacheRef.current.has(scriptKey)) {
+          try {
+            setPreviewLoadingMode(mode);
+            const joinCtx = ensureAudioContext();
+            const parts: AudioBuffer[] = [];
+            for (const s of scenes) {
+              const url = sceneAudios[s.id];
+              let b = decodedCacheRef.current.get(url);
+              if (!b) {
+                const ab = await (await fetch(url)).arrayBuffer();
+                b = await joinCtx.decodeAudioData(ab);
+                decodedCacheRef.current.set(url, b);
+              }
+              parts.push(b);
+            }
+            const sr = joinCtx.sampleRate;
+            const gap = Math.round(0.45 * sr);
+            const total =
+              parts.reduce((n, b) => n + b.length, 0) + gap * (parts.length - 1);
+            const joined = joinCtx.createBuffer(1, total, sr);
+            const out = joined.getChannelData(0);
+            let offset = 0;
+            for (const b of parts) {
+              const c0 = b.getChannelData(0);
+              const c1 = b.numberOfChannels > 1 ? b.getChannelData(1) : null;
+              for (let k = 0; k < b.length; k++) {
+                out[offset + k] = c1 ? (c0[k] + c1[k]) / 2 : c0[k];
+              }
+              offset += b.length + gap;
+            }
+            decodedCacheRef.current.set(scriptKey, joined);
+          } catch {
+            // fall back to the sample sentence below
+          } finally {
+            setPreviewLoadingMode('none');
+          }
+        }
+        if (decodedCacheRef.current.has(scriptKey)) {
+          audioDataUrl = scriptKey;
+        }
+      }
+
+      // Already saved on the server from an earlier preview? Then it costs no quota.
+      if (!audioDataUrl && effectiveVoiceEngine !== 'neural_free') {
+        try {
+          const savedRes = await fetch('/api/generate-voiceover', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({...sampleRequestBody, cacheOnly: true}),
+          });
+          if (savedRes.ok) {
+            const saved = (await savedRes.json()) as {
+              clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
+            };
+            const savedClip = saved.clips?.[0];
+            if (savedClip?.audioBase64) {
+              audioDataUrl = `data:${savedClip.mimeType};base64,${savedClip.audioBase64}`;
+              toneSampleCacheRef.current.set(cacheKey, audioDataUrl);
+            }
+          }
+        } catch {
+          // not saved yet (or server unreachable): fall through to the quota check
+        }
       }
 
       // Show live remaining/used quota BEFORE spending Gemini TTS quota
@@ -2020,20 +2197,12 @@ export default function App() {
           const ttsRes = await fetch('/api/generate-voiceover', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              scenes: [{id: 1, text: samplePhrase}],
-              stylePrompt: effectiveStylePrompt,
-              voiceName: activePreset.voiceName,
-              presetId: activePreset.id,
-              language: languageMode,
-              voiceEngine: effectiveVoiceEngine,
-              isSamplePreview: true,
-            }),
+            body: JSON.stringify(sampleRequestBody),
           });
           const ttsData = await parseApiJsonResponse<{
             error?: string;
             clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
-            engine?: 'gemini' | 'neural_free';
+            engine?: 'gemini' | 'neural_free' | 'elevenlabs';
             engineLabel?: string;
             fallbackUsed?: boolean;
             fallbackReason?: string;
@@ -2086,12 +2255,14 @@ export default function App() {
           if (toneSourceRef.current !== source) return;
           toneSourceRef.current = null;
           if (mode === 'combo') {
+            // Let the music fade out gently instead of cutting off
+            synthPlayerRef.current?.rampVolume(0.0001, 2.2);
             comboTailTimerRef.current = window.setTimeout(() => {
               comboTailTimerRef.current = null;
               setPreviewPlayingMode((current) =>
                 current === 'combo' ? 'none' : current,
               );
-            }, 1200);
+            }, 2500);
           } else {
             setPreviewPlayingMode('none');
           }
@@ -2108,7 +2279,6 @@ export default function App() {
       }
     },
     [
-      activePreviewSample.text,
       applyTtsQuotaUpdate,
       ensureAudioContext,
       languageMode,
@@ -2116,6 +2286,9 @@ export default function App() {
       refreshTtsQuota,
       selectedPreset,
       stopTonePreview,
+      scenes,
+      sceneAudios,
+      voicedSceneTexts,
     ],
   );
 
@@ -2214,7 +2387,7 @@ export default function App() {
         const ttsData = await parseApiJsonResponse<{
           error?: string;
           clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
-          engine?: 'gemini' | 'neural_free';
+          engine?: 'gemini' | 'neural_free' | 'elevenlabs';
           engineLabel?: string;
           fallbackUsed?: boolean;
           fallbackReason?: string;
@@ -2330,7 +2503,7 @@ export default function App() {
         const ttsData = await parseApiJsonResponse<{
           error?: string;
           clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
-          engine?: 'gemini' | 'neural_free';
+          engine?: 'gemini' | 'neural_free' | 'elevenlabs';
           engineLabel?: string;
           fallbackUsed?: boolean;
           fallbackReason?: string;
@@ -2635,6 +2808,7 @@ export default function App() {
       setAiSocialCopy(null);
       setCustomReelsCaption('');
       setCustomCarouselCaption('');
+      resetCarouselAngleState();
       setCustomHashtagsText('');
       setCustomReflectionQuestion('');
       setScriptPreparedFlag(false);
@@ -2875,6 +3049,7 @@ export default function App() {
       setAiSocialCopy(parsedSocialCopy);
       setCustomReelsCaption('');
       setCustomCarouselCaption('');
+      resetCarouselAngleState();
       setCustomHashtagsText('');
       setCustomReflectionQuestion('');
       setScenes(builtScenes);
@@ -2935,6 +3110,95 @@ export default function App() {
     },
     [topicHooks],
   );
+
+  const handleRewriteCarouselAngle = async () => {
+    setIsRewritingCarousel(true);
+    setCarouselAngleError(null);
+    try {
+      const res = await fetch('/api/generate-carousel-angle', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          topic: topicInput,
+          videoTitle,
+          angle: carouselAngle,
+          languageMode,
+          scenes: scenes.map((s) => ({
+            id: s.id,
+            caption: s.caption,
+            voiceover: s.voiceover,
+          })),
+        }),
+      });
+      const data = await parseApiJsonResponse<{
+        error?: string;
+        coverTitle?: string;
+        coverSubtitle?: string;
+        slides?: Array<{carouselHeadline: string; carouselSummary: string}>;
+        reflectionQuestion?: string;
+        carouselCaption?: string;
+      }>(res, 'Post farklı açıyla yazılamadı.');
+      if (!res.ok || !data.slides || data.slides.length < scenes.length) {
+        throw new Error(data.error || 'Post farklı açıyla yazılamadı.');
+      }
+      const slides = data.slides;
+      // Keep the first version so the user can go back to it
+      setCarouselOriginalBackup(
+        (prev) =>
+          prev ?? {
+            fields: scenes.map((s) => ({
+              id: s.id,
+              carouselHeadline: s.carouselHeadline,
+              carouselSummary: s.carouselSummary,
+            })),
+            reflectionQuestion: customReflectionQuestion,
+            carouselCaption: customCarouselCaption,
+          },
+      );
+      // Only the post fields change; Reels text and voiceover stay as they are
+      setScenes((prev) =>
+        prev.map((s, idx) =>
+          slides[idx]
+            ? {
+                ...s,
+                carouselHeadline: slides[idx].carouselHeadline,
+                carouselSummary: slides[idx].carouselSummary,
+              }
+            : s,
+        ),
+      );
+      setCarouselCoverOverride(
+        data.coverTitle
+          ? {title: data.coverTitle, subtitle: data.coverSubtitle ?? ''}
+          : null,
+      );
+      if (data.reflectionQuestion) setCustomReflectionQuestion(data.reflectionQuestion);
+      if (data.carouselCaption) setCustomCarouselCaption(data.carouselCaption);
+      setAppliedCarouselAngle(carouselAngle);
+      setActiveSlideIndex(0);
+    } catch (error) {
+      setCarouselAngleError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsRewritingCarousel(false);
+    }
+  };
+
+  const handleRestoreOriginalCarousel = () => {
+    if (!carouselOriginalBackup) return;
+    const backup = carouselOriginalBackup;
+    setScenes((prev) =>
+      prev.map((s) => {
+        const saved = backup.fields.find((f) => f.id === s.id);
+        return saved
+          ? {...s, carouselHeadline: saved.carouselHeadline, carouselSummary: saved.carouselSummary}
+          : s;
+      }),
+    );
+    setCustomReflectionQuestion(backup.reflectionQuestion);
+    setCustomCarouselCaption(backup.carouselCaption);
+    resetCarouselAngleState();
+    setActiveSlideIndex(0);
+  };
 
   const handleRegenerateTopicHooks = useCallback(
     async (styleToApply?: HookStyle) => {
@@ -3178,11 +3442,11 @@ export default function App() {
       !scriptPreparedFlag &&
       topicInput.trim().toLowerCase() === DEFAULT_KINTSUGI_TOPIC.toLowerCase();
 
-    const hasAllManualAudios =
-      scenes.length > 0 && scenes.every((sc) => Boolean(sceneAudios[sc.id]));
+    // Only scenes without a voice, or whose text changed since voicing, need (paid) voicing
+    const scenesNeedingVoice = scenes.length > 0 ? staleVoiceSceneIds.length : 0;
 
     const willUseGeminiVoice =
-      !hasAllManualAudios &&
+      (scenes.length === 0 || scenesNeedingVoice > 0) &&
       (activePreset.engineMode ?? 'auto') !== 'neural_free' &&
       !(
         (isDefaultKintsugi || matchesDefaultKintsugiVoiceovers(scenes)) &&
@@ -3198,7 +3462,7 @@ export default function App() {
           kind: 'build',
           anchor: 'step3-bottom',
           quota: freshQuota,
-          sceneCount: scenes.length || 5,
+          sceneCount: scenesNeedingVoice || scenes.length || 5,
         });
       } finally {
         setIsCheckingQuota(false);
@@ -3215,9 +3479,13 @@ export default function App() {
 
     let activeBuiltScenes = scenes;
 
+    const scenesAlreadyWritten =
+      scenes.length > 0 && scenes.every((sc) => sc.voiceover.trim().length > 0);
+
     const needsFreshScript =
       (scriptSourceMode === 'topic' &&
         !scriptPreparedFlag &&
+        !(topicInput.trim() === '' && scenesAlreadyWritten) &&
         topicInput.trim().toLowerCase() !== DEFAULT_KINTSUGI_TOPIC.toLowerCase()) ||
       (scriptSourceMode === 'write' && !scriptPreparedFlag) ||
       (scriptSourceMode === 'file' && !scriptPreparedFlag);
@@ -3228,26 +3496,43 @@ export default function App() {
         setBuildStatus('1/2 · Senaryo 5 sahneye bölünüyor ve sahneler konuya göre çiziliyor...');
         const prepared = await prepareScriptFromPage1(false);
         if (!prepared) {
+          setBuildError(
+            'Video başlatılamadı: önce senaryo hazır olmalı. 1. adımda bir video konusu yaz (ya da senaryonu ekle) veya Sahneler sekmesinde 5 sahnenin metnini doldur. Ayrıntı aşağıda.',
+          );
           return;
         }
         activeBuiltScenes = prepared;
       }
 
-      const hasAllAudiosAfterPrep =
-        activeBuiltScenes.length > 0 &&
-        activeBuiltScenes.every((sc) => Boolean(sceneAudios[sc.id]));
+      // Voice only what is missing or changed; finished scenes keep their voice (no new credits)
+      const staleAfterPrep = getStaleVoiceSceneIds(
+        activeBuiltScenes,
+        sceneAudios,
+        voicedSceneTexts,
+      );
+      const voiceEverything =
+        staleAfterPrep.length === activeBuiltScenes.length;
 
-      if (!hasAllAudiosAfterPrep) {
+      if (staleAfterPrep.length > 0) {
         setBuildStatus(`${activePreset.label} ile dış ses hazırlanıyor...`);
         try {
+          clearPendingSceneEditTimers();
           await generateVoiceForScenes(
-            activeBuiltScenes,
+            voiceEverything
+              ? activeBuiltScenes
+              : activeBuiltScenes.filter((sc) => staleAfterPrep.includes(sc.id)),
             activePreset,
-            isDefaultKintsugi,
+            voiceEverything && isDefaultKintsugi,
+            !voiceEverything,
           );
-        } catch {
-          // Keep flow smooth with music & visuals ready even if TTS fails
-          setVoiceEnabled(false);
+        } catch (voiceFailure) {
+          // Stop here and say why: no silent voiceless video
+          const reason =
+            voiceFailure instanceof Error ? voiceFailure.message : String(voiceFailure);
+          setBuildError(
+            `Seslendirme yapılamadı, video oluşturulmadı. ${reason} Ses listesinden Kotasız bir ses seçip tekrar deneyebilirsin.`,
+          );
+          return;
         }
       } else {
         setVoiceEnabled(true);
@@ -3310,7 +3595,16 @@ export default function App() {
     };
   }, []);
 
+  // Listening to a track on its own (no narrator) plays it at a clear listening level;
+  // the Müzik Seviyesi slider is the level UNDER the narrator in the video.
+  const isSoloMusicPreview =
+    musicPreviewPlaying && !isPlaying && previewPlayingMode !== 'combo';
+
   useEffect(() => {
+    if (isSoloMusicPreview) {
+      synthPlayerRef.current?.setVolume(MUSIC_SOLO_PREVIEW_VOLUME);
+      return;
+    }
     if (isPlaying && previewPhase === 'outro') {
       synthPlayerRef.current?.setVolume(
         musicEnabled ? computeOutroSwellVolume(musicVolume) : 0,
@@ -3319,7 +3613,7 @@ export default function App() {
     }
     synthPlayerRef.current?.setVolume(musicEnabled ? musicVolume : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [musicVolume, musicEnabled]);
+  }, [musicVolume, musicEnabled, isSoloMusicPreview]);
 
   useEffect(() => {
     if (sharedAudioCtxRef.current && voiceGainRef.current) {
@@ -3344,7 +3638,11 @@ export default function App() {
 
     const ctx = ensureAudioContext();
     const isIntroStart = isPlaying && previewPhase === 'intro' && includeIntroOutro;
-    const startTargetVolume = isIntroStart ? musicVolume * 0.72 : musicVolume;
+    const startTargetVolume = isSoloMusicPreview
+      ? MUSIC_SOLO_PREVIEW_VOLUME
+      : isIntroStart
+        ? musicVolume * 0.72
+        : musicVolume;
     synthPlayerRef.current?.start(
       startTargetVolume,
       {
@@ -3714,6 +4012,18 @@ export default function App() {
     }
     setIsPlaying((prev) => !prev);
   };
+
+  useEffect(() => {
+    if (selectedPreset.engineMode !== 'elevenlabs') return;
+    if (isGeneratingVoice || previewLoadingMode !== 'none') return;
+    void refreshElevenLabsStatus();
+  }, [
+    selectedPreset.engineMode,
+    isGeneratingVoice,
+    previewLoadingMode,
+    pendingQuotaConfirm,
+    refreshElevenLabsStatus,
+  ]);
 
   const handleToggleMusicPreview = () => {
     ensureAudioContext();
@@ -4103,6 +4413,8 @@ export default function App() {
           customCarouselCaption,
           customHashtagsText,
           customReflectionQuestion,
+          carouselCoverTitle: carouselCoverOverride?.title,
+          carouselCoverSubtitle: carouselCoverOverride?.subtitle,
           scenes: scenes.map((s) => ({
             id: s.id,
             code: s.code,
@@ -4207,6 +4519,17 @@ export default function App() {
       setCustomCarouselCaption(snapshot.customCarouselCaption);
       setCustomHashtagsText(snapshot.customHashtagsText);
       setCustomReflectionQuestion(snapshot.customReflectionQuestion);
+      setAppliedCarouselAngle(null);
+      setCarouselOriginalBackup(null);
+      setCarouselAngleError(null);
+      setCarouselCoverOverride(
+        snapshot.carouselCoverTitle
+          ? {
+              title: snapshot.carouselCoverTitle,
+              subtitle: snapshot.carouselCoverSubtitle ?? '',
+            }
+          : null,
+      );
 
       const matchedPreset = NARRATOR_PRESETS.find(
         (p) => p.id === snapshot.selectedPresetId,
@@ -4578,6 +4901,10 @@ export default function App() {
         return;
       }
 
+      // ElevenLabs costs credits per character: no automatic re-voicing while typing
+      // (the scene is marked as changed and is voiced on play / "Sesi Yenile")
+      if (selectedPresetRef.current.engineMode === 'elevenlabs') return;
+
       // Auto-resynthesize the edited scene shortly after typing pauses
       sceneEditTimersRef.current[sceneId] = window.setTimeout(() => {
         delete sceneEditTimersRef.current[sceneId];
@@ -4626,6 +4953,26 @@ export default function App() {
     );
   };
 
+  useEffect(() => {
+    if (!pendingQuotaConfirm) return;
+    const id = window.setTimeout(() => {
+      document
+        .querySelector('[data-testid="pre-voiceover-quota-confirm"]')
+        ?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [pendingQuotaConfirm]);
+
+  useEffect(() => {
+    if (!buildError || wizardStep !== 3) return;
+    const id = window.setTimeout(() => {
+      document
+        .querySelector('[data-testid="build-error"]')
+        ?.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [buildError, wizardStep]);
+
   const renderPreVoiceoverQuotaCard = (
     anchor: 'step3-top' | 'step3-bottom' | 'scenes',
   ) => {
@@ -4641,7 +4988,6 @@ export default function App() {
       whisperFinalScene,
     });
     const resetCountdown = formatQuotaResetCountdownTr(q.resetAtIso);
-    const projectedRemaining = Math.max(0, q.remainingToday - estimate.minCost);
     const projectedUsed = Math.min(q.dailyLimit, q.usedToday + estimate.minCost);
     const matchingFreePreset = getMatchingFreeNarratorPreset(selectedPreset);
 
@@ -4664,6 +5010,95 @@ export default function App() {
       }
     };
 
+    if (selectedPreset.engineMode === 'elevenlabs') {
+      const elTexts =
+        pendingQuotaConfirm.kind === 'preview'
+          ? [languageMode === 'en' ? selectedPreset.sampleTextEn : selectedPreset.sampleText]
+          : (staleVoiceSceneIds.length > 0
+              ? scenes.filter((s) => staleVoiceSceneIds.includes(s.id))
+              : scenes
+            ).map((s) => s.voiceover);
+      const credits = estimateElevenLabsCredits(elTexts);
+      const st = elevenLabsStatus;
+      const notEnough = st?.remaining != null && st.remaining < credits;
+      return (
+        <div
+          data-testid="pre-voiceover-quota-confirm"
+          className={`mt-3 rounded-xl border p-3.5 text-xs ${
+            notEnough || st?.error || st?.configured === false
+              ? 'border-amber-700/50 bg-amber-50 text-amber-950'
+              : 'border-[#B8893A]/50 bg-[#FAF7F0] text-[#221F1C]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-stone-900">
+                Seslendirme Öncesi Kredi Kontrolü
+              </span>
+              <span className="inline-flex items-center rounded-md border border-amber-700/40 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-amber-950">
+                {st?.remaining != null
+                  ? `ElevenLabs Kredisi: ${formatElevenLabsCredits(st.remaining)}`
+                  : 'ElevenLabs Kredisi: ?'}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-stone-600">
+              Seçili Ses: {selectedPreset.label}
+            </span>
+          </div>
+
+          <p className="mt-1.5 leading-relaxed text-stone-700">
+            {st?.configured === false ? (
+              <>ElevenLabs anahtarı bulunamadı. .env dosyasına ELEVENLABS_API_KEY ekleyip uygulamayı yeniden başlat.</>
+            ) : st?.error ? (
+              <>{st.error}</>
+            ) : (
+              <>
+                Bu işlem en fazla <strong>~{formatElevenLabsCredits(credits)} kredi</strong>{' '}
+                kullanır (daha önce seslendirilen cümleler tekrar harcamaz).
+                {st?.remaining != null && (
+                  <>
+                    {' '}İşlem sonrası tahmini:{' '}
+                    <strong className="font-mono">
+                      {formatElevenLabsCredits(st.remaining - credits)} kredi
+                    </strong>
+                    .
+                  </>
+                )}
+                {notEnough && (
+                  <strong> Kredin bu işlem için yetmeyebilir.</strong>
+                )}
+              </>
+            )}
+          </p>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={st?.configured === false}
+              onClick={() => runConfirmed()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+            >
+              <span>Onayla ve Seslendir</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runConfirmed(matchingFreePreset)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 cursor-pointer"
+            >
+              <span>Kotasız Sesle Devam Et (0 Kota)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingQuotaConfirm(null)}
+              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-200/60 cursor-pointer"
+            >
+              İptal
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         data-testid="pre-voiceover-quota-confirm"
@@ -4679,7 +5114,7 @@ export default function App() {
               Seslendirme Öncesi Kota Kontrolü
             </span>
             <span className="inline-flex items-center rounded-md border border-amber-700/40 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-amber-950">
-              {formatQuotaRemainingUsed(q.remainingToday, q.usedToday)}
+              {formatRemainingQuota(q.remainingToday)}
             </span>
           </div>
           <span className="font-mono text-[11px] text-stone-600">
@@ -4702,7 +5137,7 @@ export default function App() {
               Bu işlem tahmini <strong>{estimate.costLabel}</strong> kullanır.
               İşlem sonrası tahmini durum:{' '}
               <strong className="font-mono">
-                {formatQuotaRemainingUsed(projectedRemaining, projectedUsed)}
+                {formatRemainingQuota(q.dailyLimit - projectedUsed)}
               </strong>
               .
             </>
@@ -4784,7 +5219,6 @@ export default function App() {
                   id: 'archive',
                   label: `Arşiv${archivedTopics.length > 0 ? ` (${archivedTopics.length})` : ''}`,
                 },
-                {id: 'template', label: 'Proje Şablonu'},
               ] as const
             ).map((tab) => {
               const isTabActive = activeTab === tab.id;
@@ -4810,7 +5244,7 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <div
               data-testid="header-tts-quota"
-              title={`Günlük Gemini 3.1 Ses Kotası — Kalan: ${ttsQuota.remainingToday}, Kullanılan: ${ttsQuota.usedToday} (Toplam: ${ttsQuota.dailyLimit})`}
+              title={`Gemini günlük ses kotası: ${ttsQuota.remainingToday} kaldı (${ttsQuota.usedToday}/${ttsQuota.dailyLimit} kullanıldı)${elevenLabsQuotaText ? ` · ElevenLabs aylık kredi: ${elevenLabsStatus?.remaining ?? 0} kaldı` : ""}`}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 sm:px-2.5 font-mono text-[11px] font-medium tabular-nums whitespace-nowrap ${
                 ttsQuota.isExhausted
                   ? 'border-amber-700/50 bg-amber-100/80 text-amber-950'
@@ -4819,30 +5253,8 @@ export default function App() {
                     : 'border-[#221F1C]/15 bg-white/75 text-[#221F1C]'
               }`}
             >
-              <span>
-                {formatQuotaRemainingUsed(
-                  ttsQuota.remainingToday,
-                  ttsQuota.usedToday,
-                )}
-              </span>
+              {renderQuotaLines()}
             </div>
-            <button
-              type="button"
-              onClick={() => handleCopy(MASTER_PROMPT_TEMPLATE, 'header-prompt')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#221F1C] px-3.5 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B8893A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedId === 'header-prompt' ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[#B8893A]" />
-                  <span>Şablon Kopyalandı</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5 text-[#B8893A]" />
-                  <span>Şablon Promptu Kopyala</span>
-                </>
-              )}
-            </button>
           </div>
         </div>
 
@@ -4861,7 +5273,6 @@ export default function App() {
                 id: 'archive',
                 label: `Arşiv${archivedTopics.length > 0 ? ` (${archivedTopics.length})` : ''}`,
               },
-              {id: 'template', label: 'Proje Şablonu'},
             ] as const
           ).map((tab) => {
             const isTabActive = activeTab === tab.id;
@@ -4896,7 +5307,7 @@ export default function App() {
                   Zamansız&apos;ı (@zamansiz.i) · Adım Adım Video Stüdyosu
                 </p>
                 <h1 className="mt-3 max-w-2xl font-display text-3xl leading-[1.15] font-semibold tracking-tight text-[#221F1C] text-balance sm:text-5xl">
-                  {videoTitle}
+                  {videoTitle || 'Yeni Video'}
                 </h1>
                 <p className="mt-4 max-w-xl text-sm leading-relaxed text-stone-600 sm:text-base">
                   Aşağıdaki soruları yanıtlayarak istediğiniz herhangi bir konu için
@@ -4906,7 +5317,7 @@ export default function App() {
               </div>
 
               {/* Wizard Step Navigation */}
-              <div className="mt-7 flex flex-wrap items-center gap-1.5 rounded-xl bg-stone-200/70 p-1.5 w-fit">
+              <div ref={wizardNavRef} className="mt-7 flex flex-wrap items-center gap-1.5 rounded-xl bg-stone-200/70 p-1.5 w-fit">
                 <button
                   type="button"
                   onClick={() => {
@@ -5563,11 +5974,13 @@ export default function App() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-semibold text-stone-900">
-                            Aktif Senaryo Taslağı: {videoTitle}
+                            Aktif Senaryo Taslağı:{' '}
+                            {videoTitle || 'Henüz oluşturulmadı'}
                           </p>
                           <p className="text-[11px] text-stone-500">
-                            5 sahne hazır · Aşağıdaki sahneleri doğrudan
-                            düzenleyebilir veya yeniden üretebilirsin.
+                            {scenes.some((sc) => sc.voiceover.trim())
+                              ? `${scenes.length} sahne hazır · Aşağıdaki sahneleri doğrudan düzenleyebilir veya yeniden üretebilirsin.`
+                              : 'Konuyu yazıp "Senaryo Taslağını Oluştur"a bas ya da sahneleri aşağıya kendin yaz.'}
                           </p>
                         </div>
                         <button
@@ -5689,7 +6102,7 @@ export default function App() {
                         <span>
                           {isGeneratingScriptOnly
                             ? 'Senaryo Hazırlanıyor...'
-                            : 'Senaryoyu Onayla → Hook & Kurgu'}
+                            : 'Senaryoyu Onayla'}
                         </span>
                         <ArrowRight className="h-4 w-4" />
                       </button>
@@ -6206,7 +6619,7 @@ export default function App() {
                         onClick={() => setWizardStep(1)}
                         className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
                       >
-                        Geri: Senaryo
+                        Geri
                       </button>
 
                       <button
@@ -6217,7 +6630,7 @@ export default function App() {
                         }}
                         className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <span>Devam Et: Ton, Ses &amp; Müzik</span>
+                        <span>Hook'u Onayla</span>
                         <ArrowRight className="h-4 w-4" />
                       </button>
                     </div>
@@ -6233,7 +6646,7 @@ export default function App() {
                             Soru 3: Videoyu hangi seslendirmeci okusun?
                           </p>
                           <p className="text-[11px] text-stone-500">
-                            Videonun ruhuna en uygun sesi seç; “Seslendirmeni Dinle” doğrudan kendi senaryonun 1. sahnesini okur.
+                            Videonun ruhuna en uygun sesi seç; “Seslendirmeni Dinle” seçtiğin sesin örnek cümlesini okur.
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -6248,10 +6661,7 @@ export default function App() {
                                   : 'border-stone-300 bg-white text-stone-800'
                             }`}
                           >
-                            {formatQuotaRemainingUsed(
-                              ttsQuota.remainingToday,
-                              ttsQuota.usedToday,
-                            )}
+                            {formatRemainingQuota(ttsQuota.remainingToday)}
                           </span>
                           <button
                             type="button"
@@ -6292,6 +6702,7 @@ export default function App() {
 
                       {ttsQuota.isExhausted &&
                         selectedPreset.engineMode !== 'neural_free' &&
+                        selectedPreset.engineMode !== 'elevenlabs' &&
                         pendingQuotaConfirm?.anchor !== 'step3-top' && (
                           <div
                             data-testid="step3-quota-exhausted-banner"
@@ -6299,16 +6710,13 @@ export default function App() {
                           >
                             <span>
                               <strong>
-                                {formatQuotaRemainingUsed(
-                                  ttsQuota.remainingToday,
-                                  ttsQuota.usedToday,
-                                )}
+                                {formatRemainingQuota(ttsQuota.remainingToday)}
                               </strong>{' '}
                               — Günlük Gemini 3.1 kotası doldu
                               {formatQuotaResetCountdownTr(ttsQuota.resetAtIso)
                                 ? ` (yenilenme: ~${formatQuotaResetCountdownTr(ttsQuota.resetAtIso)})`
                                 : ''}
-                              . Sıfır aksanlı Kotasız sesle hemen devam edebilirsiniz.
+                              . Kotasız sesle hemen devam edebilirsiniz.
                             </span>
                             <button
                               type="button"
@@ -6332,14 +6740,18 @@ export default function App() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-stone-800">
-                            {activePreviewSample.source === 'scene1'
-                              ? 'Dinlenecek Senaryo Metni (Sahne 01):'
-                              : 'Dinlenecek Konu Metni:'}
+                            Dinlenecek Örnek Cümle:
                           </span>
                           <span className="text-[10px] text-stone-500">
                             {selectedPreset.engineMode === 'neural_free'
                               ? 'Kotasız ses · 0 kota harcar'
-                              : 'İlk dinleme 1 kota harcar · Sahne 01 önbelleğe alındığı için videoda tekrar harcamaz'}
+                              : selectedPreset.engineMode === 'elevenlabs'
+                                ? `ElevenLabs · ilk dinleyiş ~${estimateElevenLabsCredits([activePreviewSample.text])} kredi, sonra kayıtlı${
+                                    elevenLabsStatus?.remaining != null
+                                      ? ` · Kalan kredi: ${formatElevenLabsCredits(elevenLabsStatus.remaining)}`
+                                      : ''
+                                  }`
+                                : 'Her sesin ilk dinlenişi 1 kota harcar · sonra kalıcı olarak kayıtlı, tekrar harcamaz'}
                           </span>
                         </div>
                         <p className="mt-1 italic text-stone-700">
@@ -6349,7 +6761,7 @@ export default function App() {
 
                       <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
                         Aşağıdan yalnızca <strong className="font-medium text-stone-700">tek bir seslendirici</strong> seçin.{' '}
-                        İlk 8 ses <span className="font-medium text-stone-800">Gemini 3.1 Studio</span> gerçek insan sesleridir (her biri farklı ses aktörüdür); en alttaki 2 <span className="font-medium text-amber-900">Kotasız</span> ses ise sıfır aksanlı saf Türkçe yedek motorudur.
+                        İlk 6 ses <span className="font-medium text-stone-800">Gemini 3.1 Studio</span> gerçek insan sesleridir (her biri farklı ses aktörüdür); <span className="font-medium text-indigo-900">ElevenLabs</span> sesleri Gemini kotası değil, aylık ElevenLabs kredisi harcar ve bitiş fısıltısını kendileri yapar; alttaki <span className="font-medium text-amber-900">Kotasız</span> Giuseppe hiç kota harcamaz ve Türkçeyi hafif aksanla okur.
                       </p>
 
                       {activeVoiceEngineInfo && (
@@ -6422,7 +6834,9 @@ export default function App() {
                                     className={`text-[10px] font-mono ${
                                       preset.engineMode === 'neural_free'
                                         ? 'font-semibold text-emerald-800'
-                                        : 'text-amber-800'
+                                        : preset.engineMode === 'elevenlabs'
+                                          ? 'font-semibold text-indigo-800'
+                                          : 'text-amber-800'
                                     }`}
                                   >
                                     {preset.toneTag}
@@ -6821,8 +7235,11 @@ export default function App() {
                                       <span className="truncate text-xs font-semibold text-stone-950">
                                         {track.title}
                                       </span>
-                                      <span className="font-mono text-[10px] text-stone-400 shrink-0">
-                                        {track.durationLabel}
+                                      <span
+                                        className="font-mono text-[10px] text-stone-400 shrink-0"
+                                        title={`Parçanın tamamı ${track.durationLabel}; videoda en vurucu ${MUSIC_CLIP_DURATION_SEC} saniyesi kullanılır`}
+                                      >
+                                        {MUSIC_CLIP_DURATION_SEC} sn
                                       </span>
                                     </div>
                                     <p className="mt-0.5 truncate text-[11px] text-stone-600">
@@ -6899,9 +7316,22 @@ export default function App() {
                       </div>
                     )}
 
-                    {buildError && (
-                      <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-                        {buildError}
+                    {(buildError || scriptError) && (
+                      <div
+                        data-testid="build-error"
+                        className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+                      >
+                        {buildError && <span>{buildError}</span>}
+                        {scriptError && <span className="font-medium">{scriptError}</span>}
+                        {scriptError && (
+                          <button
+                            type="button"
+                            onClick={() => setWizardStep(1)}
+                            className="self-start rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 cursor-pointer"
+                          >
+                            1. Adıma Dön: Senaryo & Kurgu
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -6923,7 +7353,7 @@ export default function App() {
                         }}
                         className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
                       >
-                        Geri: Hook &amp; Kurgu
+                        Geri
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2.5">
@@ -6938,10 +7368,7 @@ export default function App() {
                                 : 'border-stone-300 bg-white text-stone-800'
                           }`}
                         >
-                          {formatQuotaRemainingUsed(
-                            ttsQuota.remainingToday,
-                            ttsQuota.usedToday,
-                          )}
+                          {renderQuotaLines()}
                         </span>
 
                         <button
@@ -7238,10 +7665,7 @@ export default function App() {
                       : 'border-[#221F1C]/20 bg-white text-[#221F1C]'
                 }`}
               >
-                {formatQuotaRemainingUsed(
-                  ttsQuota.remainingToday,
-                  ttsQuota.usedToday,
-                )}
+                {renderQuotaLines()}
               </span>
               <button
                 type="button"
@@ -7258,7 +7682,11 @@ export default function App() {
               </button>
               <button
                 type="button"
-                disabled={isGeneratingVoice || isCheckingQuota}
+                disabled={
+                  isGeneratingVoice ||
+                  isCheckingQuota ||
+                  (scenes.length > 0 && staleVoiceSceneIds.length === 0)
+                }
                 onClick={() => void handleTriggerScenesVoiceover()}
                 className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   staleVoiceSceneIds.length > 0
@@ -7272,7 +7700,7 @@ export default function App() {
                 <span>
                   {staleVoiceSceneIds.length > 0
                     ? `Değişen Sahneleri Seslendir (${staleVoiceSceneIds.length})`
-                    : 'Düzenlenen Metinleri Seslendir'}
+                    : 'Tüm Sesler Güncel'}
                 </span>
               </button>
             </div>
@@ -7912,23 +8340,30 @@ export default function App() {
                                     isPlaying && wIdx === subState.activeWordIndex;
                                   const isAlreadySpoken =
                                     isPlaying && wIdx < subState.activeWordIndex;
+                                  const sungColor = isDarkFrame ? '#D6A954' : '#A27529';
+                                  const restColor = isDarkFrame ? '#F5F0E6' : '#221F1C';
+                                  // Karaoke fill: gold flows across the active word's letters
+                                  const t = Math.max(0, Math.min(1, subState.activeWordProgress));
+                                  const eased = t * t * (3 - 2 * t);
+                                  const fillPct = eased * 118;
+                                  const karaokeStyle = isSpokenActive
+                                    ? {
+                                        backgroundImage: `linear-gradient(90deg, ${sungColor} ${fillPct - 18}%, ${restColor} ${fillPct}%)`,
+                                        WebkitBackgroundClip: 'text' as const,
+                                        backgroundClip: 'text' as const,
+                                        color: 'transparent',
+                                      }
+                                    : {color: isAlreadySpoken ? sungColor : restColor};
                                   return (
                                     <Fragment
                                       key={`${subState.chunkStartIndex + wIdx}-${word}`}
                                     >
                                       <span
-                                        className={`inline-block transition-colors duration-150 ${
-                                          isSpokenActive
-                                            ? isDarkFrame
-                                              ? 'rounded bg-[#B8893A]/30 px-1 text-[#D6A954] drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]'
-                                              : 'rounded bg-[#B8893A]/20 px-1 text-[#B8893A] drop-shadow-[0_1px_1px_rgba(245,240,230,0.95)]'
-                                            : isAlreadySpoken
-                                              ? isDarkFrame
-                                                ? 'px-0.5 text-[#C69A4B]/90'
-                                                : 'px-0.5 text-[#946C28]'
-                                              : isDarkFrame
-                                                ? 'text-[#F5F0E6] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
-                                                : 'text-[#221F1C] drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]'
+                                        style={karaokeStyle}
+                                        className={`inline-block ${
+                                          isDarkFrame
+                                            ? 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
+                                            : 'drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]'
                                         }`}
                                       >
                                         {word}
@@ -8372,6 +8807,104 @@ export default function App() {
               </div>
             )}
 
+            <div
+              data-testid="carousel-angle-panel"
+              className="mt-6 rounded-2xl border border-[#B8893A]/35 bg-[#FAF7F0] p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-[#221F1C]">
+                    Post Açısı: Reels'ten farklı bir şey söyle
+                  </p>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#3D3832]">
+                    Konu aynı kalır, ama post Reels'i tekrar etmez. Bir açı seç, post
+                    metinleri (kapak, 5 kart, kapanış sorusu ve paylaşım açıklaması)
+                    o açıyla yeniden yazılsın. Reels metni ve seslendirme değişmez.
+                  </p>
+                </div>
+                {appliedCarouselAngle && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[#B8893A]/50 bg-white px-2 py-1 text-[11px] font-medium text-[#946C28]">
+                    <Check className="h-3 w-3" />
+                    Uygulanan açı:{' '}
+                    {CAROUSEL_ANGLES.find((a) => a.id === appliedCarouselAngle)?.label}
+                  </span>
+                )}
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Post açısı seçimi"
+                className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5"
+              >
+                {CAROUSEL_ANGLES.map((angle) => {
+                  const isSelected = carouselAngle === angle.id;
+                  return (
+                    <button
+                      key={angle.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => setCarouselAngle(angle.id)}
+                      className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[#B8893A] bg-white shadow-sm'
+                          : 'border-stone-200 bg-white/60 hover:border-[#B8893A]/60'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold text-[#221F1C]">
+                        {angle.label}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-snug text-[#3D3832]">
+                        {angle.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRewritingCarousel}
+                  onClick={() => void handleRewriteCarouselAngle()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#221F1C] px-4 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] disabled:opacity-60 cursor-pointer"
+                >
+                  {isRewritingCarousel ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#B8893A]" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-[#B8893A]" />
+                  )}
+                  <span>
+                    {isRewritingCarousel
+                      ? 'Post yeniden yazılıyor...'
+                      : 'Postu Bu Açıyla Yeniden Yaz'}
+                  </span>
+                </button>
+                {carouselOriginalBackup && !isRewritingCarousel && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreOriginalCarousel}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                  >
+                    İlk Haline Dön
+                  </button>
+                )}
+              </div>
+
+              {carouselAngleError && (
+                <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  {carouselAngleError}
+                </p>
+              )}
+
+              <p className="mt-3 border-t border-[#B8893A]/20 pt-3 text-[11px] leading-relaxed text-[#3D3832]">
+                <span className="font-semibold text-[#221F1C]">Paylaşım önerisi:</span>{' '}
+                Önce Reels'i paylaş, bu postu 2–4 gün sonra paylaş. Aynı gün paylaşılınca
+                ikisi birbirinin izleyicisini paylaşır; arayla paylaşınca post, Reels'i
+                izleyenlere yeni bir şey verir ve kaydedilir.
+              </p>
+            </div>
+
             <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
               <div className="lg:col-span-5 flex flex-col items-center">
                 <div className="relative w-full max-w-[360px] overflow-hidden rounded-2xl border border-stone-200 bg-[#F4EFE4] p-2.5 shadow-sm">
@@ -8731,68 +9264,6 @@ export default function App() {
         />
         )}
 
-        {/* Master Prompt Template Tab */}
-        {activeTab === 'template' && (
-        <section id="sablon-prompt" className="mx-auto max-w-6xl px-6 py-12">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-xs font-medium text-[#B8893A]">
-                Bölüm 06 · Yeni Projeler İçin Yeniden Kullanılabilir Şablon
-              </p>
-              <h2 className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#221F1C]">
-                Yeni Proje Başlangıç Promptu
-              </h2>
-              <p className="mt-2 max-w-2xl text-sm text-[#3D3832]">
-                Başka bir projede aynı taslak ve soru-cevap akışıyla farklı konular
-                üretmek istediğinizde bu metni kopyalayıp doğrudan başlangıç promptu
-                olarak kullanabilirsiniz.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleCopy(fullScriptText, 'copy-script-footer')}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#221F1C]/20 bg-white px-4 py-2 text-xs font-medium text-[#221F1C] hover:bg-[#F5F0E6] cursor-pointer"
-              >
-                {copiedId === 'copy-script-footer' ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[#B8893A]" />
-                    <span>Senaryo Kopyalandı</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>Mevcut Senaryoyu Kopyala</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleCopy(MASTER_PROMPT_TEMPLATE, 'copy-master-prompt')}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#221F1C] px-4 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] cursor-pointer"
-              >
-                {copiedId === 'copy-master-prompt' ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[#B8893A]" />
-                    <span>Şablon Prompt Kopyalandı</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5 text-[#B8893A]" />
-                    <span>Şablon Promptu Kopyala</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          <pre className="mt-6 overflow-x-auto rounded-2xl border border-[#221F1C]/15 bg-white/85 p-6 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#221F1C]">
-            {MASTER_PROMPT_TEMPLATE}
-          </pre>
-        </section>
-        )}
       </main>
 
       <footer className="border-t border-[#221F1C]/12 py-8">

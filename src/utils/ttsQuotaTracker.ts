@@ -4,7 +4,7 @@
  * Tracks daily Gemini Studio TTS requests per model (default Free Tier cap: 10/day
  * on `gemini-3.1-flash-tts-preview`), persists counts cleanly across restarts,
  * auto-syncs exact limits & reset timestamps from Google 429 PerDay errors,
- * and formats the user-requested `Kalan Kota: 03/07` (remaining / used) readout.
+ * and formats the `Gemini Kota: 7` (remaining) readout.
  */
 
 export interface TtsModelQuotaRecord {
@@ -24,10 +24,12 @@ export interface TtsQuotaSnapshot {
   dailyLimit: number;
   usedToday: number;
   remainingToday: number;
-  /** Exact user-requested format: e.g. "Kalan Kota: 03/07" (remaining/used) */
+  /** Remaining quota, e.g. "Gemini Kota: 7" */
   formattedBadge: string;
   resetAtIso: string | null;
   isExhausted: boolean;
+  /** Short fingerprint of the API key this count belongs to (never the key itself) */
+  keyId?: string;
 }
 
 export const PRIMARY_GEMINI_TTS_MODEL = 'gemini-3.1-flash-tts-preview';
@@ -55,18 +57,10 @@ export function getPacificDayKey(nowMs = Date.now()): string {
 }
 
 /**
- * Formats remaining & used daily quota in the exact requested `Kalan Kota: 03/07` style
- * (two-digit zero-padded remaining / two-digit zero-padded used).
+ * Formats the remaining daily quota, e.g. 7 left → `Gemini Kota: 7`.
  */
-export function formatQuotaRemainingUsed(
-  remainingToday: number,
-  usedToday: number,
-): string {
-  const safeRem = Math.max(0, Math.floor(remainingToday));
-  const safeUsed = Math.max(0, Math.floor(usedToday));
-  const remStr = String(safeRem).padStart(2, '0');
-  const usedStr = String(safeUsed).padStart(2, '0');
-  return `Kalan Kota: ${remStr}/${usedStr}`;
+export function formatRemainingQuota(remainingToday: number): string {
+  return `Gemini Kota: ${Math.max(0, Math.floor(remainingToday))}`;
 }
 
 /**
@@ -253,7 +247,7 @@ export function computeTtsQuotaSnapshot(
     dailyLimit,
     usedToday,
     remainingToday,
-    formattedBadge: formatQuotaRemainingUsed(remainingToday, usedToday),
+    formattedBadge: formatRemainingQuota(remainingToday),
     resetAtIso: rec.resetAtMs ? new Date(rec.resetAtMs).toISOString() : null,
     isExhausted: remainingToday === 0 && dailyLimit > 0,
   };
@@ -360,6 +354,11 @@ export function mergeTtsQuotaSnapshots(
     return serverSnap;
   }
 
+  // A different API key has its own quota: never carry the old key's count over
+  if (serverSnap.keyId && serverSnap.keyId !== localValid.keyId) {
+    return serverSnap;
+  }
+
   const dailyLimit = Math.max(serverSnap.dailyLimit, localValid.dailyLimit);
   const usedToday = Math.max(serverSnap.usedToday, localValid.usedToday);
   const remainingToday = Math.max(0, dailyLimit - usedToday);
@@ -374,12 +373,10 @@ export function mergeTtsQuotaSnapshots(
     dailyLimit,
     usedToday,
     remainingToday: isExhausted ? 0 : remainingToday,
-    formattedBadge: formatQuotaRemainingUsed(
-      isExhausted ? 0 : remainingToday,
-      usedToday,
-    ),
+    formattedBadge: formatRemainingQuota(isExhausted ? 0 : remainingToday),
     resetAtIso,
     isExhausted,
+    keyId: serverSnap.keyId,
   };
 }
 
@@ -416,7 +413,7 @@ export interface VoiceoverQuotaEstimate {
  */
 export function estimateVoiceoverQuotaCost(options: {
   action: 'preview' | 'build' | 'scenes';
-  engineMode?: 'auto' | 'neural_free';
+  engineMode?: 'auto' | 'neural_free' | 'elevenlabs';
   isCachedLocally?: boolean;
   sceneCount?: number;
   whisperFinalScene?: boolean;
@@ -428,6 +425,15 @@ export function estimateVoiceoverQuotaCost(options: {
     sceneCount = 5,
     whisperFinalScene = true,
   } = options;
+
+  if (engineMode === 'elevenlabs') {
+    return {
+      minCost: 0,
+      maxCost: 0,
+      willSpendQuota: false,
+      costLabel: '0 Gemini kotası (ElevenLabs kredisi kullanılır)',
+    };
+  }
 
   if (engineMode === 'neural_free') {
     return {
@@ -452,7 +458,7 @@ export function estimateVoiceoverQuotaCost(options: {
       minCost: 1,
       maxCost: 1,
       willSpendQuota: true,
-      costLabel: '1 kota (Sahne 01 önbelleğe alınır)',
+      costLabel: '1 kota (bu ses kalıcı kaydedilir, sonraki dinlemeler bedava)',
     };
   }
 

@@ -138,6 +138,14 @@ export interface DarkwaveSynthOptions {
  * musical section so short 35–45s Reels/Shorts videos open straight on the hit
  * instead of a quiet 30-second instrumental intro.
  */
+/** Length of the library-track clip the server sends (60 s Reels + intro/outro headroom). */
+export const MUSIC_CLIP_DURATION_SEC = 75;
+
+/** True for a library track URL the server has already cut to start at the right point. */
+export function isPreTrimmedMusicUrl(url?: string | null): boolean {
+  return Boolean(url && /[?&]clip=(peak|start)(&|$)/.test(url));
+}
+
 export function detectPeakStartOffsetFromSamples(
   samples: Float32Array,
   sampleRate: number,
@@ -2103,54 +2111,12 @@ export function scheduleDarkwaveBars(
   return totalSec;
 }
 
-async function renderSeamlessLoopBuffer(
-  sampleRate: number,
-  options: DarkwaveSynthOptions,
-): Promise<AudioBuffer> {
-  const genre: MusicGenre = options.genre ?? 'darkwave';
-  const bpm = options.bpm ?? getDefaultBpmForGenre(genre);
-  const barSec = getBarDurationSec(genre, bpm);
-  const barCount = genre === 'darkwave' ? 8 : 4;
-  const loopSec = barSec * barCount;
-  const totalSec = loopSec * 2;
-  const totalSamples = Math.ceil(totalSec * sampleRate);
-  const loopSamples = Math.floor(loopSec * sampleRate);
-
-  const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
-  const master = offlineCtx.createGain();
-  master.gain.setValueAtTime(0.86, 0);
-  master.connect(offlineCtx.destination);
-
-  // Render 2 full cycles and slice the second cycle so reverb/pad tails wrap seamlessly
-  scheduleDarkwaveBars(offlineCtx, master, 0, barCount * 2, options);
-  const rendered = await offlineCtx.startRendering();
-
-  const loopBuffer = offlineCtx.createBuffer(2, loopSamples, sampleRate);
-  const startOffset = loopSamples;
-  const fadeSamples = Math.min(256, Math.floor(loopSamples * 0.01));
-
-  for (let ch = 0; ch < 2; ch++) {
-    const src = rendered.getChannelData(ch);
-    const dst = loopBuffer.getChannelData(ch);
-    for (let i = 0; i < loopSamples; i++) {
-      let sample = src[startOffset + i] ?? 0;
-      if (i < fadeSamples) {
-        const w = i / fadeSamples;
-        const tailSample = src[startOffset + loopSamples - fadeSamples + i] ?? sample;
-        sample = sample * w + tailSample * (1 - w);
-      }
-      dst[i] = sample;
-    }
-  }
-  return loopBuffer;
-}
-
 export class LiveDarkwavePlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private loopSource: AudioBufferSourceNode | null = null;
-  private cachedKey = '';
-  private cachedLoopBuffer: AudioBuffer | null = null;
+  private chunkTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveChunks: Array<{gain: GainNode; endTime: number}> = [];
   private externalBufferCache = new Map<string, AudioBuffer>();
   private externalPeakOffsetCache = new Map<string, number>();
   private volume = 0.25;
@@ -2212,7 +2178,8 @@ export class LiveDarkwavePlayer {
 
     // Real online or user-uploaded audio file mode (starts at detected peak/climax point by default!)
     const extUrl = options.externalAudioUrl?.trim();
-    const shouldStartAtPeak = options.startAtPeak !== false;
+    const preTrimmed = isPreTrimmedMusicUrl(extUrl);
+    const shouldStartAtPeak = options.startAtPeak !== false && !preTrimmed;
     if (extUrl) {
       const cachedExt = this.externalBufferCache.get(extUrl);
       if (cachedExt) {
@@ -2222,13 +2189,23 @@ export class LiveDarkwavePlayer {
         launchLoop(cachedExt, effectiveOffset);
         return;
       }
+      let serverPeakSec = 0;
       void fetch(extUrl)
         .then((res) => {
           if (!res.ok) throw new Error('Audio stream unavailable');
+          serverPeakSec = Number(res.headers.get('X-Peak-Offset-Sec')) || 0;
           return res.arrayBuffer();
         })
         .then((arr) => ctx.decodeAudioData(arr))
         .then((decoded) => {
+          if (preTrimmed) {
+            // Already cut on the server: play from 0, show where in the song it starts
+            this.externalBufferCache.set(extUrl, decoded);
+            this.externalPeakOffsetCache.set(extUrl, 0);
+            options.onPeakOffsetDetected?.(serverPeakSec);
+            launchLoop(decoded, 0);
+            return;
+          }
           const detectedPeak = detectAudioPeakStartOffset(decoded);
           this.externalBufferCache.set(extUrl, decoded);
           this.externalPeakOffsetCache.set(extUrl, detectedPeak);
@@ -2239,34 +2216,148 @@ export class LiveDarkwavePlayer {
         .catch(() => {
           // Graceful fallback to procedural synth if external track fails to decode
           if (token !== this.startToken) return;
-          void renderSeamlessLoopBuffer(ctx.sampleRate, {
+          this.startLiveSynth(ctx, token, {
             ...options,
             externalAudioUrl: undefined,
-          }).then((buffer) => launchLoop(buffer, 0));
+          });
         });
       return;
     }
 
+    this.startLiveSynth(ctx, token, options);
+  }
+
+  /** Pre-rendered seamless loops, shared by every player (key: genre/bpm/filter/drums/rate) */
+  private static synthLoopCache = new Map<string, Promise<AudioBuffer>>();
+
+  private static getSynthLoop(
+    sampleRate: number,
+    options: DarkwaveSynthOptions,
+  ): Promise<AudioBuffer> {
     const genre = options.genre ?? 'darkwave';
     const profile = MUSIC_GENRE_PROFILES[genre] ?? MUSIC_GENRE_PROFILES.darkwave;
     const key = JSON.stringify({
-      sr: ctx.sampleRate,
       genre,
       bpm: options.bpm ?? profile.defaultBpm,
       cutoff: options.filterCutoff ?? 980,
       drums: options.includeDrums ?? profile.hasDrumsByDefault,
+      sr: sampleRate,
     });
+    let pending = LiveDarkwavePlayer.synthLoopCache.get(key);
+    if (!pending) {
+      pending = renderSeamlessSynthLoop(sampleRate, {
+        ...options,
+        externalAudioUrl: undefined,
+      });
+      LiveDarkwavePlayer.synthLoopCache.set(key, pending);
+      pending.catch(() => LiveDarkwavePlayer.synthLoopCache.delete(key));
+    }
+    return pending;
+  }
 
-    if (this.cachedKey === key && this.cachedLoopBuffer) {
-      launchLoop(this.cachedLoopBuffer);
+  /**
+   * Renders the loop ahead of time (e.g. as soon as a genre is chosen), so pressing
+   * play starts the music at once.
+   */
+  public static prewarm(sampleRate: number, options: DarkwaveSynthOptions): void {
+    if (typeof OfflineAudioContext === 'undefined' || options.externalAudioUrl) return;
+    void LiveDarkwavePlayer.getSynthLoop(sampleRate, options).catch(() => undefined);
+  }
+
+  /**
+   * Plays a procedural genre from a loop rendered ONCE in the background (OfflineAudioContext).
+   * Scheduling thousands of synth notes on the live AudioContext overloaded slower computers:
+   * music and narration stuttered and cut off. A ready buffer plays as smoothly as a file.
+   * Falls back to live scheduling only if offline rendering is not available.
+   */
+  private startLiveSynth(
+    ctx: AudioContext,
+    token: number,
+    options: DarkwaveSynthOptions,
+  ) {
+    if (typeof OfflineAudioContext === 'undefined') {
+      this.startScheduledSynth(ctx, token, options);
       return;
     }
+    LiveDarkwavePlayer.getSynthLoop(ctx.sampleRate, options)
+      .then((buffer) => {
+        if (token !== this.startToken || !this.ctx || !this.masterGain) return;
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        // short fade so a first-time render that finishes late never starts with a click
+        const entry = this.ctx.createGain();
+        const t = this.ctx.currentTime + 0.02;
+        entry.gain.setValueAtTime(0.001, t);
+        entry.gain.linearRampToValueAtTime(1, t + 0.3);
+        source.connect(entry);
+        entry.connect(this.masterGain);
+        source.start(t);
+        this.loopSource = source;
+      })
+      .catch(() => {
+        if (token !== this.startToken) return;
+        this.startScheduledSynth(ctx, token, options);
+      });
+  }
 
-    void renderSeamlessLoopBuffer(ctx.sampleRate, options).then((buffer) => {
-      this.cachedKey = key;
-      this.cachedLoopBuffer = buffer;
-      launchLoop(buffer);
-    });
+  /**
+   * Plays a procedural genre immediately: bars are scheduled straight onto the
+   * live AudioContext in short chunks (one groove cycle each) a few seconds ahead
+   * of the playhead, so playback starts at once instead of waiting for an
+   * offline render of the whole loop. Every chunk is the full groove (hook),
+   * with no intro build-up.
+   */
+  private startScheduledSynth(
+    ctx: AudioContext,
+    token: number,
+    options: DarkwaveSynthOptions,
+  ) {
+    const genre = options.genre ?? 'darkwave';
+    const profile = MUSIC_GENRE_PROFILES[genre] ?? MUSIC_GENRE_PROFILES.darkwave;
+    const barSec = getBarDurationSec(genre, options.bpm ?? profile.defaultBpm);
+    const chunkBars = genre === 'darkwave' ? 8 : 4;
+    const chunkSec = barSec * chunkBars;
+    // Keep at least ~20s scheduled ahead so throttled background timers never leave a gap
+    const lookaheadSec = Math.max(20, chunkSec * 2);
+    // Small head start so the first bars are never scheduled in the past
+    let nextStart = ctx.currentTime + 0.08;
+
+    const scheduleChunk = () => {
+      if (token !== this.startToken || !this.masterGain) return false;
+      const chunkGain = ctx.createGain();
+      chunkGain.connect(this.masterGain);
+      scheduleDarkwaveBars(ctx, chunkGain, nextStart, chunkBars, {
+        ...options,
+        externalAudioUrl: undefined,
+      });
+      nextStart += chunkSec;
+      this.liveChunks.push({gain: chunkGain, endTime: nextStart});
+      return true;
+    };
+
+    const tick = () => {
+      this.chunkTimer = null;
+      if (token !== this.startToken) return;
+      // Release finished chunks (after their reverb tails) to free audio nodes
+      const now = ctx.currentTime;
+      this.liveChunks = this.liveChunks.filter((chunk) => {
+        if (chunk.endTime + 10 < now) {
+          try {
+            chunk.gain.disconnect();
+          } catch {
+            // ignore disconnect errors
+          }
+          return false;
+        }
+        return true;
+      });
+      // First chunk right away; later chunks spread one per tick to keep the UI smooth
+      if (nextStart - ctx.currentTime < lookaheadSec && !scheduleChunk()) return;
+      this.chunkTimer = setTimeout(tick, nextStart - ctx.currentTime < lookaheadSec ? 250 : 1000);
+    };
+
+    tick();
   }
 
   public setVolume(volume: number) {
@@ -2308,6 +2399,18 @@ export class LiveDarkwavePlayer {
 
   public stop() {
     this.startToken += 1;
+    if (this.chunkTimer !== null) {
+      clearTimeout(this.chunkTimer);
+      this.chunkTimer = null;
+    }
+    for (const chunk of this.liveChunks) {
+      try {
+        chunk.gain.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+    this.liveChunks = [];
     if (this.loopSource) {
       try {
         this.loopSource.stop();
@@ -2370,6 +2473,41 @@ function encodeWavFromAudioBuffer(buffer: AudioBuffer): Blob {
   }
 
   return new Blob([arrayBuffer], {type: 'audio/wav'});
+}
+
+/**
+ * Renders one groove cycle of a procedural genre offline and folds the reverb/release
+ * tail back onto the start, so the buffer loops without a click or a gap.
+ */
+export async function renderSeamlessSynthLoop(
+  sampleRate: number,
+  options: DarkwaveSynthOptions = {},
+): Promise<AudioBuffer> {
+  const genre: MusicGenre = options.genre ?? 'darkwave';
+  const bpm = options.bpm ?? getDefaultBpmForGenre(genre);
+  const barSec = getBarDurationSec(genre, bpm);
+  const loopBars = genre === 'darkwave' ? 8 : 4;
+  const loopSec = barSec * loopBars;
+  const tailSec = 4;
+  const loopLen = Math.round(loopSec * sampleRate);
+  const tailLen = Math.round(tailSec * sampleRate);
+
+  const offlineCtx = new OfflineAudioContext(2, loopLen + tailLen, sampleRate);
+  const master = offlineCtx.createGain();
+  master.gain.setValueAtTime(1, 0);
+  master.connect(offlineCtx.destination);
+  scheduleDarkwaveBars(offlineCtx, master, 0, loopBars, options);
+  const rendered = await offlineCtx.startRendering();
+
+  const loop = new AudioBuffer({numberOfChannels: 2, length: loopLen, sampleRate});
+  for (let ch = 0; ch < 2; ch++) {
+    const src = rendered.getChannelData(Math.min(ch, rendered.numberOfChannels - 1));
+    const dst = loop.getChannelData(ch);
+    dst.set(src.subarray(0, loopLen));
+    // what rings past the loop end is heard again at the loop start
+    for (let i = 0; i < tailLen && i < loopLen; i++) dst[i] += src[loopLen + i];
+  }
+  return loop;
 }
 
 export async function renderDarkwaveTrackWav(

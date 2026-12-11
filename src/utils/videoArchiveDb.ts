@@ -47,6 +47,9 @@ export interface ArchivedVideoSnapshot {
   customCarouselCaption: string;
   customHashtagsText: string;
   customReflectionQuestion: string;
+  /** Carousel cover written from a different angle than the Reels title */
+  carouselCoverTitle?: string;
+  carouselCoverSubtitle?: string;
   scenes: ArchivedSceneSnapshot[];
   sceneAudios?: Record<number, string>;
 }

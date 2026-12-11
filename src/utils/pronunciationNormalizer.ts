@@ -1,3 +1,4 @@
+import {applyTurkishLongVowelMarks} from './turkishLongVowels';
 /**
  * Pure TTS pronunciation normalizer for foreign & proper nouns inside Turkish narration,
  * plus stale-voiceover detection for manual scene edits.
@@ -169,7 +170,8 @@ export function normalizeSpeechPronunciation(
     return text;
   }
 
-  let normalized = text;
+  // Long vowels first ("mesafe" -> "mesâfe"), so the voice stretches them even in typed text
+  let normalized = applyTurkishLongVowelMarks(text);
   for (const rule of COMPILED_TURKISH_RULES) {
     normalized = normalized.replace(rule.regex, rule.spoken);
   }

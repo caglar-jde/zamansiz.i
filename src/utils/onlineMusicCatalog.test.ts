@@ -31,7 +31,7 @@ test('searchOnlineMusicCatalog supports Turkish mood keywords and category filte
     category: 'all',
   });
   assert.ok(pianoHits.length >= 2);
-  assert.ok(pianoHits.some((t) => t.title === 'Heartbreaking'));
+  assert.ok(pianoHits.some((t) => t.title === 'Iron Horse'));
 
   const synthOnly = searchOnlineMusicCatalog({
     rawPieces: [],
@@ -55,4 +55,21 @@ test('searchOnlineMusicCatalog supports Turkish mood keywords and category filte
   });
   assert.equal(liveCatalogSearch.length, 1);
   assert.equal(liveCatalogSearch[0].filename, 'Moonlight Echo.mp3');
+});
+
+test('popular picks are all rhythmic and browsing fill skips sleepy tracks', () => {
+  assert.ok(CURATED_POPULAR_ONLINE_TRACKS.every((t) => /BPM/.test(t.subtitle)));
+  const tracks = searchOnlineMusicCatalog({
+    rawPieces: [
+      {title: 'Sleepy Pad', filename: 'Sleepy Pad.mp3', length: '00:03:00', feel: 'Calming, Relaxed, Somber'},
+      {title: 'Clown Hop', filename: 'Clown Hop.mp3', length: '00:02:00', feel: 'Bouncy, Humorous, Grooving'},
+      {title: 'Night Drive', filename: 'Night Drive.mp3', length: '00:02:30', feel: 'Dark, Driving', instruments: 'Synths'},
+    ],
+    category: 'all',
+    limit: 24,
+  });
+  const names = tracks.map((t) => t.title);
+  assert.ok(names.includes('Night Drive'));
+  assert.ok(!names.includes('Sleepy Pad'));
+  assert.ok(!names.includes('Clown Hop'));
 });

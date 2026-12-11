@@ -326,6 +326,251 @@ export function synthesizeNaturalWhisperPcm(
 }
 
 /**
+ * Soft, intimate "half-whisper" that KEEPS the real voice, so the closing words
+ * stay clear and clean. The old vocoder (synthesizeNaturalWhisperPcm) rebuilt the
+ * words out of noise, which on real TTS sounded like static / a broken radio.
+ *
+ * - Thins the chest buzz a little (high-pass 150 Hz) and rolls off harsh highs (low-pass 5.2 kHz)
+ * - Adds a light breath layer that follows the voice's own loudness (silences stay silent)
+ * - Brings the level down to the requested target with a clean gain (no saturation),
+ *   only catching rare peaks with a soft limiter
+ */
+export function synthesizeSoftWhisperPcm(
+  input: Float32Array,
+  sampleRate = 24000,
+  options: {
+    /** Explicit target active RMS for the result */
+    targetRms?: number;
+    /** Target RMS relative to the input when targetRms is not given (default 0.6) */
+    targetRmsRatio?: number;
+    /** Breath layer energy relative to the voice layer (default 0.2) */
+    breathAmount?: number;
+  } = {},
+): Float32Array {
+  const n = input.length;
+  if (n === 0) return new Float32Array(0);
+  const {targetRmsRatio = 0.6, breathAmount = 0.2} = options;
+
+  const hp = new BiquadFilter(makeHighpassCoeffs(sampleRate, 150, 0.707));
+  const lp = new BiquadFilter(makeLowpassCoeffs(sampleRate, 5200, 0.6));
+  const breathBp = new BiquadFilter(makeBandpassCoeffs(sampleRate, 2600, 0.8));
+  const breathLp = new BiquadFilter(makeLowpassCoeffs(sampleRate, 6000, 0.7));
+  const rand = createSeededNoise(0x2f6e1d3b);
+
+  const atk = Math.exp(-1 / (sampleRate * 0.008));
+  const rel = Math.exp(-1 / (sampleRate * 0.03));
+  const inputRms = Math.max(0.01, computeActiveRms(input));
+  const gateFloor = inputRms * 0.15;
+
+  const voiceBuf = new Float32Array(n);
+  const breathBuf = new Float32Array(n);
+  let env = 0;
+  for (let i = 0; i < n; i++) {
+    const x = input[i];
+    const a = Math.abs(x);
+    env = a > env ? atk * env + (1 - atk) * a : rel * env + (1 - rel) * a;
+    voiceBuf[i] = lp.processSample(hp.processSample(x));
+    const gateRatio = Math.min(1, env / Math.max(1e-6, gateFloor));
+    const gate = gateRatio * gateRatio;
+    const noise = breathLp.processSample(breathBp.processSample(rand()));
+    breathBuf[i] = noise * env * gate;
+  }
+
+  const voiceRms = Math.max(1e-5, computeActiveRms(voiceBuf, 0.002));
+  const breathRms = Math.max(1e-6, computeActiveRms(breathBuf, 0.0005));
+  const breathScale = (voiceRms * breathAmount) / breathRms;
+
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = voiceBuf[i] + breathBuf[i] * breathScale;
+
+  const outRms = computeActiveRms(out, 0.002);
+  const desired = options.targetRms ?? inputRms * targetRmsRatio;
+  const gain = outRms > 1e-5 ? Math.min(3, desired / outRms) : 1;
+  const knee = 0.9;
+  for (let i = 0; i < n; i++) {
+    const v = out[i] * gain;
+    const av = Math.abs(v);
+    out[i] = av <= knee ? v : Math.sign(v) * (knee + 0.1 * Math.tanh((av - knee) / 0.1));
+  }
+
+  const fadeIn = Math.min(Math.floor(n * 0.2), Math.round(sampleRate * 0.02));
+  for (let i = 0; i < fadeIn; i++) out[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / Math.max(1, fadeIn));
+  const fadeOut = Math.min(Math.floor(n * 0.25), Math.round(sampleRate * 0.04));
+  for (let i = 0; i < fadeOut; i++) {
+    out[n - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / Math.max(1, fadeOut));
+  }
+  return out;
+}
+
+/**
+ * Realistic whisper by LPC re-synthesis (the classic speech-science way):
+ * every 10 ms the shape of the mouth/throat (the formants that make the words
+ * understandable) is measured from the real voice, the vocal-fold buzz is thrown
+ * away completely, and the same mouth shape is played with breath noise instead.
+ * That is exactly what a real whisper is: no vocal-fold vibration, words formed
+ * only by the mouth and the air.
+ */
+export function synthesizeLpcWhisperPcm(
+  input: Float32Array,
+  sampleRate = 24000,
+  options: {
+    /** Explicit target active RMS for the result */
+    targetRms?: number;
+    /** Target RMS relative to the input when targetRms is not given (default 0.55) */
+    targetRmsRatio?: number;
+  } = {},
+): Float32Array {
+  const n = input.length;
+  if (n === 0) return new Float32Array(0);
+  const {targetRmsRatio = 0.55} = options;
+
+  const order = Math.max(12, Math.round(sampleRate / 1000) + 4); // 28 at 24 kHz
+  const frame = Math.round(sampleRate * 0.025); // 25 ms
+  const hop = Math.round(frame / 2);
+  const preEmph = 0.94;
+
+  // 1) Drop the vocal-fold pitch region first (so no hum is modelled), then
+  //    pre-emphasis so the high formants are modelled as well as the low ones
+  const pitchCut1 = new BiquadFilter(makeHighpassCoeffs(sampleRate, 280, 0.707));
+  const pitchCut2 = new BiquadFilter(makeHighpassCoeffs(sampleRate, 280, 0.707));
+  const pre = new Float32Array(n);
+  let prevClean = 0;
+  for (let i = 0; i < n; i++) {
+    const clean = pitchCut2.processSample(pitchCut1.processSample(input[i]));
+    pre[i] = clean - preEmph * prevClean;
+    prevClean = clean;
+  }
+
+  const win = new Float32Array(frame);
+  for (let i = 0; i < frame; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (frame - 1));
+  // Hann at 50% overlap sums to ~1, so overlap-add keeps the level steady
+  const outPre = new Float32Array(n + frame);
+  const rand = createSeededNoise(0x7a11c0de);
+  const gauss = () => {
+    // Box-Muller from two uniforms in [0,1)
+    const u = Math.max(1e-9, (rand() + 1) / 2);
+    const v = (rand() + 1) / 2;
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+
+  const frameBuf = new Float64Array(frame);
+  const r = new Float64Array(order + 1);
+  const a = new Float64Array(order + 1);
+  const tmp = new Float64Array(order + 1);
+  const syn = new Float64Array(frame);
+  // Bandwidth expansion keeps the filters stable and the whisper soft, not ringing
+  const bwGamma = 0.985;
+
+  const inputRms = Math.max(0.005, computeActiveRms(input));
+  // Silence is judged on the real (not pre-emphasised) signal, so soft word endings are kept
+  let winSq = 0;
+  for (let i = 0; i < frame; i++) winSq += win[i] * win[i];
+  const silenceRms = inputRms * 0.03;
+
+  for (let start = 0; start < n; start += hop) {
+    let energy = 0;
+    let rawEnergy = 0;
+    for (let i = 0; i < frame; i++) {
+      const inside = start + i < n;
+      const v = (inside ? pre[start + i] : 0) * win[i];
+      const raw = (inside ? input[start + i] : 0) * win[i];
+      frameBuf[i] = v;
+      energy += v * v;
+      rawEnergy += raw * raw;
+    }
+    if (Math.sqrt(rawEnergy / winSq) < silenceRms) continue; // silence stays silent: no hiss
+
+    // Autocorrelation with a lag window and white-noise correction
+    for (let k = 0; k <= order; k++) {
+      let acc = 0;
+      for (let i = k; i < frame; i++) acc += frameBuf[i] * frameBuf[i - k];
+      const lagWin = Math.exp(-0.5 * ((2 * Math.PI * 60 * k) / sampleRate) ** 2);
+      r[k] = acc * lagWin;
+    }
+    r[0] *= 1.0001;
+    if (r[0] <= 0) continue;
+
+    // Levinson-Durbin
+    a.fill(0);
+    a[0] = 1;
+    let err = r[0];
+    for (let i = 1; i <= order; i++) {
+      let acc = r[i];
+      for (let j = 1; j < i; j++) acc += a[j] * r[i - j];
+      const k = -acc / err;
+      tmp.set(a);
+      for (let j = 1; j < i; j++) a[j] = tmp[j] + k * tmp[i - j];
+      a[i] = k;
+      err *= 1 - k * k;
+      if (err <= 0) break;
+    }
+    let g = 1;
+    for (let j = 1; j <= order; j++) {
+      g *= bwGamma;
+      a[j] *= g;
+    }
+
+    // Noise excitation through the all-pole mouth filter
+    let prevNoise = 0;
+    for (let i = 0; i < frame; i++) {
+      const raw = gauss();
+      // a gentle tilt so the breath is not hissy: mostly white with a little low-pass
+      const excite = raw * 0.85 + prevNoise * 0.15;
+      prevNoise = raw;
+      let y = excite;
+      for (let j = 1; j <= order; j++) {
+        const idx = i - j;
+        if (idx >= 0) y -= a[j] * syn[idx];
+      }
+      syn[i] = y;
+    }
+
+    // Match each frame's energy to the real speech frame, then overlap-add
+    let synEnergy = 0;
+    for (let i = 0; i < frame; i++) {
+      const v = syn[i] * win[i];
+      syn[i] = v;
+      synEnergy += v * v;
+    }
+    const scale =
+      Number.isFinite(synEnergy) && synEnergy > 1e-12 ? Math.sqrt(energy / synEnergy) : 0;
+    if (!Number.isFinite(scale) || scale === 0) continue;
+    for (let i = 0; i < frame; i++) outPre[start + i] += syn[i] * scale;
+  }
+
+  // 2) De-emphasis back to a natural tilt, then remove rumble and harsh top
+  // A whisper has almost nothing below ~300 Hz (no vocal-fold buzz), so cut the rumble firmly
+  const hp = new BiquadFilter(makeHighpassCoeffs(sampleRate, 300, 0.707));
+  const hp2 = new BiquadFilter(makeHighpassCoeffs(sampleRate, 260, 0.707));
+  const lp = new BiquadFilter(makeLowpassCoeffs(sampleRate, 7000, 0.7));
+  const out = new Float32Array(n);
+  let de = 0;
+  for (let i = 0; i < n; i++) {
+    de = outPre[i] + preEmph * de;
+    out[i] = lp.processSample(hp2.processSample(hp.processSample(de)));
+  }
+
+  // 3) Level: quieter than the spoken lead, clean gain, only rare peaks soft-limited
+  const outRms = computeActiveRms(out, 0.001);
+  const desired = options.targetRms ?? inputRms * targetRmsRatio;
+  const gain = outRms > 1e-6 ? Math.min(6, desired / outRms) : 1;
+  const knee = 0.9;
+  for (let i = 0; i < n; i++) {
+    const v = out[i] * gain;
+    const av = Math.abs(v);
+    out[i] = av <= knee ? v : Math.sign(v) * (knee + 0.1 * Math.tanh((av - knee) / 0.1));
+  }
+
+  const fadeIn = Math.min(Math.floor(n * 0.2), Math.round(sampleRate * 0.02));
+  for (let i = 0; i < fadeIn; i++) out[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / Math.max(1, fadeIn));
+  const fadeOut = Math.min(Math.floor(n * 0.25), Math.round(sampleRate * 0.05));
+  for (let i = 0; i < fadeOut; i++) {
+    out[n - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / Math.max(1, fadeOut));
+  }
+  return out;
+}
+
+/**
  * Splices a normal spoken lead phrase and an acoustically whispered closing phrase
  * into one continuous float32 mono buffer with an organic, natural human breath transition.
  */
@@ -349,10 +594,9 @@ export function spliceLeadAndNaturalWhisperPcm(
   });
 
   const leadRms = Math.max(0.02, computeActiveRms(cleanLead));
-  // Soften the whispered closing phrase to ~58% of lead RMS so the drop feels intimate & devastating
-  const whispered = synthesizeNaturalWhisperPcm(cleanWhisperSrc, sampleRate, {
-    targetRms: leadRms * 0.58,
-    breathMix: 0.88,
+  // Real whisper (no vocal-fold buzz) at ~55% of the lead level
+  const whispered = synthesizeLpcWhisperPcm(cleanWhisperSrc, sampleRate, {
+    targetRms: leadRms * 0.55,
   });
 
   // Gentle 20ms tail taper on lead so transition sounds effortless

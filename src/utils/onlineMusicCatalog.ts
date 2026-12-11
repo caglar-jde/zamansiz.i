@@ -37,185 +37,214 @@ export const ONLINE_MUSIC_CATEGORIES: Array<{
   label: string;
 }> = [
   {id: 'all', label: 'Popüler Seçki'},
-  {id: 'piano', label: 'Viral Piyano'},
-  {id: 'cinematic', label: 'Sinematik & Derin'},
+  {id: 'piano', label: 'Ritmik Piyano'},
+  {id: 'cinematic', label: 'Sinematik Gerilim'},
   {id: 'synth', label: 'Darkwave & Synth'},
-  {id: 'lofi', label: 'Lo-Fi & Akustik'},
-  {id: 'noir', label: 'Gece Caz & Noir'},
-  {id: 'ambient', label: 'Doğu & Ambient'},
+  {id: 'lofi', label: 'Hüzünlü Groove'},
+  {id: 'noir', label: 'Gece Groove & Noir'},
+  {id: 'ambient', label: 'Mistik Ritim'},
 ];
 
 /**
- * Curated popular royalty-free (CC-BY 4.0) studio recordings frequently used in
- * viral philosophy, psychology, and reflective Reels/Shorts.
+ * Curated popular royalty-free (CC-BY 4.0) studio recordings for philosophy,
+ * psychology and melancholic Reels: every pick has a steady beat (Jakuzi-style
+ * drive), none are slow/sleepy ambient beds. Picked by measured beat strength.
  * All filenames are verified directly against incompetech.com/music/royalty-free/pieces.json.
  */
 export const CURATED_POPULAR_ONLINE_TRACKS: OnlineMusicTrack[] = [
   {
-    id: 'inc-heartbreaking',
-    title: 'Heartbreaking',
-    subtitle: 'Viral Hüzünlü Solo Piyano',
+    id: 'inc-chase-pulse',
+    title: 'Chase Pulse',
+    subtitle: 'Coldwave Nabız · Jakuzi Temposu · 135 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Heartbreaking.mp3',
-    proxyUrl: '/api/audio-proxy?file=Heartbreaking.mp3',
-    durationLabel: '01:36',
-    category: 'piano',
-    moodTags: 'Melankolik, Duygusal, Sakin',
-    instruments: 'Solo Piyano',
-    license: 'CC-BY 4.0 (Telifsiz)',
-    popular: true,
-  },
-  {
-    id: 'inc-bittersweet',
-    title: 'Bittersweet',
-    subtitle: 'Çello, Piyano & Koro (Derin Felsefe)',
-    artist: 'Kevin MacLeod',
-    filename: 'Bittersweet.mp3',
-    proxyUrl: '/api/audio-proxy?file=Bittersweet.mp3',
-    durationLabel: '03:22',
-    category: 'cinematic',
-    moodTags: 'Hüzünlü, Sinematik, Derin',
-    instruments: 'Çello, Piyano, Koro',
-    license: 'CC-BY 4.0 (Telifsiz)',
-    popular: true,
-  },
-  {
-    id: 'inc-chill-wave',
-    title: 'Chill Wave',
-    subtitle: 'Retro Synthwave & Nostaljik Bas',
-    artist: 'Kevin MacLeod',
-    filename: 'Chill Wave.mp3',
-    proxyUrl: '/api/audio-proxy?file=Chill%20Wave.mp3',
-    durationLabel: '04:00',
+    filename: 'Chase Pulse.mp3',
+    proxyUrl: '/api/audio-proxy?file=Chase%20Pulse.mp3',
+    durationLabel: '01:57',
     category: 'synth',
-    moodTags: 'Nostaljik, Retro, Gece',
-    instruments: 'Analog Synth, Bas, Davul, Gitar',
+    moodTags: 'Karanlık, Sürükleyici, Gerilimli',
+    instruments: 'Synth Bas & Arpej',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-one-sly-move',
+    title: 'One Sly Move',
+    subtitle: 'Hüzünlü Groove · Elektrik Piyano & Davul · 95 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'One Sly Move.mp3',
+    proxyUrl: '/api/audio-proxy?file=One%20Sly%20Move.mp3',
+    durationLabel: '02:42',
+    category: 'lofi',
+    moodTags: 'Melankolik, Ritimli, Gizemli',
+    instruments: 'Elektrik Piyano, Davul, Synth, Gitar',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-iron-horse',
+    title: 'Iron Horse',
+    subtitle: 'Durmayan Karanlık Piyano Vuruşu · 111 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Iron Horse.mp3',
+    proxyUrl: '/api/audio-proxy?file=Iron%20Horse.mp3',
+    durationLabel: '01:40',
+    category: 'piano',
+    moodTags: 'Karanlık, Sürükleyici, Yoğun',
+    instruments: 'Ritmik Piyano',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-ethernight-club',
+    title: 'Ethernight Club',
+    subtitle: 'Gece Kulübü Darkwave · Marimba Nabzı · 117 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Ethernight Club.mp3',
+    proxyUrl: '/api/audio-proxy?file=Ethernight%20Club.mp3',
+    durationLabel: '05:06',
+    category: 'synth',
+    moodTags: 'Gizemli, Sürükleyici, Hipnotik',
+    instruments: 'Synth, Marimba, Çan, Perküsyon',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-thinking-out-loud',
+    title: 'Thinking Out Loud',
+    subtitle: 'Piyano Loop & Elektronik Beat · 124 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Thinking Out Loud.mp3',
+    proxyUrl: '/api/audio-proxy?file=Thinking%20Out%20Loud.mp3',
+    durationLabel: '04:45',
+    category: 'synth',
+    moodTags: 'Karanlık, Düşündürücü, Ritimli',
+    instruments: 'Piyano Loop, Elektronik Davul',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-thats-a-wrap',
+    title: 'That\'s a Wrap',
+    subtitle: 'Synth Bas & Kuru Davul · 124 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Thats a Wrap.mp3',
+    proxyUrl: '/api/audio-proxy?file=Thats%20a%20Wrap.mp3',
+    durationLabel: '01:52',
+    category: 'synth',
+    moodTags: 'Karanlık, Groove, Minimal',
+    instruments: 'Synth, Bas, Davul',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-rising-tide-faster-',
+    title: 'Rising Tide (faster)',
+    subtitle: 'Yükselen Gerilim · Synth & Perküsyon · 122 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Rising Tide (faster).mp3',
+    proxyUrl: '/api/audio-proxy?file=Rising%20Tide%20(faster).mp3',
+    durationLabel: '04:01',
+    category: 'cinematic',
+    moodTags: 'Gizemli, Yükselen, Sürükleyici',
+    instruments: 'Synth, Perküsyon',
+    license: 'CC-BY 4.0 (Telifsiz)',
+    popular: true,
+  },
+  {
+    id: 'inc-griphop',
+    title: 'Griphop',
+    subtitle: 'Ağır Hip-Hop Beat & Dev Yaylılar · 90 BPM',
+    artist: 'Kevin MacLeod',
+    filename: 'Griphop.mp3',
+    proxyUrl: '/api/audio-proxy?file=Griphop.mp3',
+    durationLabel: '03:27',
+    category: 'cinematic',
+    moodTags: 'Karanlık, Sert, Dramatik',
+    instruments: 'Davul, Synth, Yaylılar',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
     id: 'inc-dark-fog',
     title: 'Dark Fog',
-    subtitle: 'Karanlık Darkwave & Derin Perküsyon',
+    subtitle: 'Karanlık Darkwave & Derin Perküsyon · 71 BPM',
     artist: 'Kevin MacLeod',
     filename: 'Dark Fog.mp3',
     proxyUrl: '/api/audio-proxy?file=Dark%20Fog.mp3',
     durationLabel: '03:59',
     category: 'synth',
-    moodTags: 'Karanlık, Yoğun, Kasvetli',
+    moodTags: 'Karanlık, Yoğun, Hüzünlü',
     instruments: 'Synth, Perküsyon',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
-    id: 'inc-rains-will-fall',
-    title: 'Rains Will Fall',
-    subtitle: 'Dramatik Piyano & Yaylı Yükselişi',
+    id: 'inc-double-drift',
+    title: 'Double Drift',
+    subtitle: 'Yankılı Gitar & Konga Groove · 90 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Rains Will Fall.mp3',
-    proxyUrl: '/api/audio-proxy?file=Rains%20Will%20Fall.mp3',
-    durationLabel: '03:42',
-    category: 'cinematic',
-    moodTags: 'Outro Yükselişi, Duygusal',
-    instruments: 'Piyano, Yaylılar, Davul',
-    license: 'CC-BY 4.0 (Telifsiz)',
-    popular: true,
-  },
-  {
-    id: 'inc-past-sadness',
-    title: 'Past Sadness',
-    subtitle: 'Lo-Fi Elektrik Piyano & Yumuşak Ritim',
-    artist: 'Kevin MacLeod',
-    filename: 'Past Sadness.mp3',
-    proxyUrl: '/api/audio-proxy?file=Past%20Sadness.mp3',
-    durationLabel: '03:33',
+    filename: 'Double Drift.mp3',
+    proxyUrl: '/api/audio-proxy?file=Double%20Drift.mp3',
+    durationLabel: '04:08',
     category: 'lofi',
-    moodTags: 'Lo-Fi, Sakin, Düşündürücü',
-    instruments: 'Elektrik Piyano, Bas, Perküsyon',
+    moodTags: 'Karanlık ama Sıcak, Melankolik',
+    instruments: 'Gitar, Bas, Konga, Synth',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
-    id: 'inc-night-docks-sax',
-    title: 'Night on the Docks',
-    subtitle: 'Gece Cazı, Saksafon & Elektrik Piyano',
+    id: 'inc-on-the-ground',
+    title: 'On the Ground',
+    subtitle: 'Gece Groove · Bas & Elektrik Piyano · 106 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Night on the Docks - Sax.mp3',
-    proxyUrl: '/api/audio-proxy?file=Night%20on%20the%20Docks%20-%20Sax.mp3',
-    durationLabel: '02:54',
+    filename: 'On the Ground.mp3',
+    proxyUrl: '/api/audio-proxy?file=On%20the%20Ground.mp3',
+    durationLabel: '02:39',
     category: 'noir',
-    moodTags: 'Noir, Şehir Gecesi, Hüzünlü',
-    instruments: 'Tenor Saksafon, Elektrik Piyano',
+    moodTags: 'Gizemli, Ritimli, Noir',
+    instruments: 'Bas, Elektrik Piyano, Davul',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
-    id: 'inc-floating-cities',
-    title: 'Floating Cities',
-    subtitle: 'Interstellar Esintili Uzay & Ambient',
+    id: 'inc-tikopia',
+    title: 'Tikopia',
+    subtitle: 'Kabile Davulları · Ritüel Nabız · 133 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Floating Cities.mp3',
-    proxyUrl: '/api/audio-proxy?file=Floating%20Cities.mp3',
-    durationLabel: '03:04',
+    filename: 'Tikopia.mp3',
+    proxyUrl: '/api/audio-proxy?file=Tikopia.mp3',
+    durationLabel: '03:48',
     category: 'ambient',
-    moodTags: 'Mistik, Uzay, Derin Düşünce',
-    instruments: 'Ambient Synth, Perküsyon',
+    moodTags: 'Karanlık, Sürükleyici, İlkel',
+    instruments: 'Perküsyon',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
-    id: 'inc-eastern-thought',
-    title: 'Eastern Thought',
-    subtitle: 'Doğu Bilgeliği & Mistik Yaylılar',
+    id: 'inc-artifact',
+    title: 'Artifact',
+    subtitle: 'Mistik Marimba, Kalimba & Koro · 116 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Eastern Thought.mp3',
-    proxyUrl: '/api/audio-proxy?file=Eastern%20Thought.mp3',
-    durationLabel: '04:22',
+    filename: 'Artifact.mp3',
+    proxyUrl: '/api/audio-proxy?file=Artifact.mp3',
+    durationLabel: '03:31',
     category: 'ambient',
-    moodTags: 'Doğu, Zen, Meditatif',
-    instruments: 'Yaylılar, Perküsyon',
+    moodTags: 'Gizemli, Mistik, Groove',
+    instruments: 'Perküsyon, Marimba, Kalimba, Koro',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
   {
-    id: 'inc-neon-laser-horizon',
-    title: 'Neon Laser Horizon',
-    subtitle: '80’ler Retro Synthwave & Analog Akış',
+    id: 'inc-babylon',
+    title: 'Babylon',
+    subtitle: 'Dub Bas & Yankılı Davullar · 104 BPM',
     artist: 'Kevin MacLeod',
-    filename: 'Neon Laser Horizon.mp3',
-    proxyUrl: '/api/audio-proxy?file=Neon%20Laser%20Horizon.mp3',
-    durationLabel: '02:59',
-    category: 'synth',
-    moodTags: '80’ler, Synthwave, Ritmik',
-    instruments: 'Analog Synth',
-    license: 'CC-BY 4.0 (Telifsiz)',
-    popular: true,
-  },
-  {
-    id: 'inc-sovereign-quarter',
-    title: 'Sovereign Quarter',
-    subtitle: 'Karanlık & Ağırbaşlı Solo Piyano',
-    artist: 'Kevin MacLeod',
-    filename: 'Sovereign Quarter.mp3',
-    proxyUrl: '/api/audio-proxy?file=Sovereign%20Quarter.mp3',
-    durationLabel: '04:51',
-    category: 'piano',
-    moodTags: 'Stoacı, Karanlık, Sakin',
-    instruments: 'Solo Piyano',
-    license: 'CC-BY 4.0 (Telifsiz)',
-    popular: true,
-  },
-  {
-    id: 'inc-midnight-tale',
-    title: 'Midnight Tale',
-    subtitle: 'Gece Yarısı Akustik Gitar & Hikâye',
-    artist: 'Kevin MacLeod',
-    filename: 'Midnight Tale.mp3',
-    proxyUrl: '/api/audio-proxy?file=Midnight%20Tale.mp3',
-    durationLabel: '02:42',
-    category: 'lofi',
-    moodTags: 'Samimi, Akustik, Sıcak',
-    instruments: 'Gitar, Lavta',
+    filename: 'Babylon.mp3',
+    proxyUrl: '/api/audio-proxy?file=Babylon.mp3',
+    durationLabel: '04:15',
+    category: 'noir',
+    moodTags: 'Karanlık, Gizemli, Hipnotik',
+    instruments: 'Bas, Davul, Yankı',
     license: 'CC-BY 4.0 (Telifsiz)',
     popular: true,
   },
@@ -234,6 +263,25 @@ export function isValidOnlineMusicFilename(filename: string): boolean {
   return /^[A-Za-z0-9 _.,'()&+-]+\.mp3$/i.test(filename);
 }
 
+/**
+ * True for pieces with a driving/grooving beat and a dark or reflective mood,
+ * so default browsing never offers sleepy, comic or bright party tracks.
+ */
+export function isRhythmicMelancholicPiece(piece: RawIncompetechPiece): boolean {
+  const feels = String(piece.feel ?? '')
+    .split(',')
+    .map((f) => f.trim().toLowerCase())
+    .filter(Boolean);
+  const has = (f: string) => feels.includes(f);
+  if (!has('driving') && !has('grooving')) return false;
+  // sleepy (calming/relaxed), comic/party, horror, and metal/trailer action are all off-tone
+  const offTone = ['calming', 'relaxed', 'humorous', 'bright', 'bouncy', 'uplifting', 'eerie', 'unnerving', 'aggressive', 'action', 'epic'];
+  if (offTone.some(has)) {
+    return false;
+  }
+  return has('dark') || has('somber') || has('mysterious') || has('mystical') || has('intense');
+}
+
 export function classifyPieceCategory(
   piece: RawIncompetechPiece,
 ): Exclude<OnlineMusicCategory, 'all'> {
@@ -243,13 +291,14 @@ export function classifyPieceCategory(
   if (/(cello|violin|orchestra|choir|epic|dramatic|cinematic|strings)/.test(hay)) {
     return 'cinematic';
   }
-  if (/(eastern|zen|ambient|mystic|drone|meditat|flute|space|ether)/.test(hay)) {
+  if (/(piano|rhodes)/.test(hay)) return 'piano';
+  if (/(eastern|zen|ambient|mystic|drone|meditat|flute|space|ether|percussion|tribal|marimba|taiko|tongue drum)/.test(hay)) {
     return 'ambient';
   }
   if (/(guitar|lute|acoustic|groove|relaxed|chill|lo-fi|lofi)/.test(hay)) {
     return 'lofi';
   }
-  return 'piano';
+  return 'cinematic';
 }
 
 export function formatShortDuration(rawLength?: string): string {
@@ -279,12 +328,16 @@ export function searchOnlineMusicCatalog(params: {
       return curatedMatches.slice(0, limit);
     }
 
-    const usedFilenames = new Set(curatedMatches.map((t) => t.filename.toLowerCase()));
+    // Skip every curated pick, so a track never shows up under two tabs
+    const usedFilenames = new Set(
+      CURATED_POPULAR_ONLINE_TRACKS.map((t) => t.filename.toLowerCase()),
+    );
     const extra: OnlineMusicTrack[] = [];
     for (const piece of params.rawPieces) {
       const fn = String(piece.filename ?? '').trim();
       if (!isValidOnlineMusicFilename(fn)) continue;
       if (usedFilenames.has(fn.toLowerCase())) continue;
+      if (!isRhythmicMelancholicPiece(piece)) continue;
       const pieceCat = classifyPieceCategory(piece);
       if (cat !== 'all' && pieceCat !== cat) continue;
       // Avoid ultra-long 30min ambient loops in quick Reels picks
@@ -324,6 +377,11 @@ export function searchOnlineMusicCatalog(params: {
     doğu: ['eastern', 'zen', 'mystic'],
     gece: ['night', 'midnight', 'dark', 'noir'],
     sakin: ['calming', 'relaxed', 'quiet'],
+    ritim: ['driving', 'grooving', 'beat', 'ritim', 'nabız'],
+    ritimli: ['driving', 'grooving', 'beat', 'ritim'],
+    darkwave: ['darkwave', 'coldwave', 'synth'],
+    davul: ['drum', 'davul', 'percussion'],
+    gerilim: ['suspense', 'gerilim', 'intense', 'tension'],
     çello: ['cello', 'strings'],
   };
 

@@ -43,6 +43,8 @@ export interface SubtitleChunkSlice {
 export interface ActiveSubtitleStateResult {
   words: string[];
   activeWordIndex: number;
+  /** How far the active word has been spoken (0..1), for the karaoke fill */
+  activeWordProgress: number;
   chunkProgress: number;
   chunkStartIndex: number;
 }
@@ -510,6 +512,39 @@ export function resolveGlobalWordIndexAtTime(
  * Resolves the active global word index from normalized `progress` (0..1) using
  * Turkish/English syllable + punctuation pause weighting (fallback when no audio buffer exists).
  */
+/**
+ * Like resolveWeightedWordIndexFromProgress, but also returns how far (0..1)
+ * the active word itself has been spoken (its trailing pause counts as done).
+ */
+export function resolveWeightedWordPositionFromProgress(
+  words: string[],
+  progress: number,
+): {index: number; fraction: number} {
+  if (words.length === 0) return {index: -1, fraction: 0};
+  const clamped = Math.max(0, Math.min(0.9999, progress));
+  const parts = words.map((w, idx) => {
+    const info = computeWordTimingWeights(w);
+    return {
+      speak: info.speakWeight,
+      total: info.speakWeight + (idx < words.length - 1 ? info.pauseWeight : 0),
+    };
+  });
+  const total = parts.reduce((acc, p) => acc + p.total, 0) || 1;
+  const target = clamped * total;
+
+  let running = 0;
+  for (let i = 0; i < words.length; i++) {
+    const next = running + parts[i].total;
+    if (target < next || i === words.length - 1) {
+      const fraction =
+        parts[i].speak > 0 ? (target - running) / parts[i].speak : 1;
+      return {index: i, fraction: Math.max(0, Math.min(1, fraction))};
+    }
+    running = next;
+  }
+  return {index: words.length - 1, fraction: 1};
+}
+
 export function resolveWeightedWordIndexFromProgress(
   words: string[],
   progress: number,
@@ -555,7 +590,13 @@ export function resolveSyncedSubtitleState(options: {
 
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) {
-    return {words: [], activeWordIndex: -1, chunkProgress: 0, chunkStartIndex: 0};
+    return {
+      words: [],
+      activeWordIndex: -1,
+      activeWordProgress: 0,
+      chunkProgress: 0,
+      chunkStartIndex: 0,
+    };
   }
 
   const useAudioTimeline = Boolean(
@@ -565,9 +606,20 @@ export function resolveSyncedSubtitleState(options: {
       Number.isFinite(audioElapsedSec),
   );
 
-  const globalWordIndex = useAudioTimeline
-    ? resolveGlobalWordIndexAtTime(audioTimeline!, audioElapsedSec!)
-    : resolveWeightedWordIndexFromProgress(words, progress);
+  let globalWordIndex: number;
+  let activeWordProgress: number;
+  if (useAudioTimeline) {
+    globalWordIndex = resolveGlobalWordIndexAtTime(audioTimeline!, audioElapsedSec!);
+    const timing = audioTimeline!.words[globalWordIndex];
+    const span = timing ? Math.max(0.08, timing.endSec - timing.startSec) : 1;
+    activeWordProgress = timing
+      ? Math.max(0, Math.min(1, (audioElapsedSec! - timing.startSec) / span))
+      : 0;
+  } else {
+    const position = resolveWeightedWordPositionFromProgress(words, progress);
+    globalWordIndex = position.index;
+    activeWordProgress = position.fraction;
+  }
 
   const chunks = partitionWordsIntoSubtitleChunks(words, maxWordsPerChunk);
   let activeChunk = chunks[0];
@@ -590,6 +642,10 @@ export function resolveSyncedSubtitleState(options: {
   return {
     words: activeChunk.words,
     activeWordIndex: localWordIndex,
+    activeWordProgress:
+      globalWordIndex - activeChunk.startIndex === localWordIndex
+        ? activeWordProgress
+        : 0,
     chunkProgress,
     chunkStartIndex: activeChunk.startIndex,
   };

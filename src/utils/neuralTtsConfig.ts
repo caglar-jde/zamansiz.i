@@ -10,9 +10,9 @@
  * `en-US-AvaMultilingualNeural`, `en-US-EmmaMultilingualNeural`).
  */
 
-export type VoiceEngineMode = 'auto' | 'neural_free' | 'gemini_only';
+export type VoiceEngineMode = 'auto' | 'neural_free' | 'gemini_only' | 'elevenlabs';
 
-export type ResolvedVoiceEngine = 'gemini' | 'neural_free';
+export type ResolvedVoiceEngine = 'gemini' | 'neural_free' | 'elevenlabs';
 
 export interface NeuralVoiceProfile {
   voice: string;
@@ -82,6 +82,50 @@ const TURKISH_NEURAL_PROFILES: Record<string, NeuralVoiceProfile> = {
     fallbackVoice: 'tr-TR-EmelNeural',
     rate: '-3%',
     labelTr: 'Doğal Türkçe · Emel (Sınırsız)',
+  },
+
+  // Free multilingual Microsoft voices that also read Turkish (light accent)
+  neural_multi_andrew: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Çok Dilli · Andrew (Sınırsız)',
+  },
+  neural_multi_brian: {
+    voice: 'en-US-BrianMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Brian (Sınırsız)',
+  },
+  neural_multi_william: {
+    voice: 'en-AU-WilliamMultilingualNeural',
+    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · William (Sınırsız)',
+  },
+  neural_multi_giuseppe: {
+    voice: 'it-IT-GiuseppeMultilingualNeural',
+    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Giuseppe (Sınırsız)',
+  },
+  neural_multi_ava: {
+    voice: 'en-US-AvaMultilingualNeural',
+    fallbackVoice: 'en-US-AvaMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Ava (Sınırsız)',
+  },
+  neural_multi_emma: {
+    voice: 'en-US-EmmaMultilingualNeural',
+    fallbackVoice: 'en-US-EmmaMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Çok Dilli · Emma (Sınırsız)',
+  },
+  neural_multi_thalita: {
+    voice: 'pt-BR-ThalitaMultilingualNeural',
+    fallbackVoice: 'pt-BR-ThalitaMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Thalita (Sınırsız)',
   },
 
   // Backwards-compatible aliases for previously saved projects
@@ -154,6 +198,49 @@ const TURKISH_NEURAL_PROFILES: Record<string, NeuralVoiceProfile> = {
 };
 
 const ENGLISH_NEURAL_PROFILES: Record<string, NeuralVoiceProfile> = {
+  // Free multilingual voices picked directly by the user
+  neural_multi_andrew: {
+    voice: 'en-US-AndrewMultilingualNeural',
+    fallbackVoice: 'en-US-AndrewMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Çok Dilli · Andrew (Sınırsız)',
+  },
+  neural_multi_brian: {
+    voice: 'en-US-BrianMultilingualNeural',
+    fallbackVoice: 'en-US-BrianMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Brian (Sınırsız)',
+  },
+  neural_multi_william: {
+    voice: 'en-AU-WilliamMultilingualNeural',
+    fallbackVoice: 'en-AU-WilliamMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · William (Sınırsız)',
+  },
+  neural_multi_giuseppe: {
+    voice: 'it-IT-GiuseppeMultilingualNeural',
+    fallbackVoice: 'it-IT-GiuseppeMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Giuseppe (Sınırsız)',
+  },
+  neural_multi_ava: {
+    voice: 'en-US-AvaMultilingualNeural',
+    fallbackVoice: 'en-US-AvaMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Ava (Sınırsız)',
+  },
+  neural_multi_emma: {
+    voice: 'en-US-EmmaMultilingualNeural',
+    fallbackVoice: 'en-US-EmmaMultilingualNeural',
+    rate: '-3%',
+    labelTr: 'Çok Dilli · Emma (Sınırsız)',
+  },
+  neural_multi_thalita: {
+    voice: 'pt-BR-ThalitaMultilingualNeural',
+    fallbackVoice: 'pt-BR-ThalitaMultilingualNeural',
+    rate: '-2%',
+    labelTr: 'Çok Dilli · Thalita (Sınırsız)',
+  },
   enceladus_intimate: {
     voice: 'en-US-AndrewMultilingualNeural',
     fallbackVoice: 'en-US-BrianMultilingualNeural',
@@ -286,6 +373,7 @@ const ALLOWED_ENGINES = new Set<VoiceEngineMode>([
   'auto',
   'neural_free',
   'gemini_only',
+  'elevenlabs',
 ]);
 
 export function normalizeVoiceEngineMode(raw: unknown): VoiceEngineMode {

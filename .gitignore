@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+.cache/
+
+# Local-only files (personal tools, generated audio samples, npm lockfile)
+.claude/
+.codex/
+.mcp.json
+ses-ornekleri/
+package-lock.json

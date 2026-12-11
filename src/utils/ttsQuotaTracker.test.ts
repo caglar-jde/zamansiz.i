@@ -6,7 +6,7 @@ import {
   computeTtsQuotaSnapshot,
   createEmptyQuotaState,
   estimateVoiceoverQuotaCost,
-  formatQuotaRemainingUsed,
+  formatRemainingQuota,
   formatQuotaResetCountdownTr,
   getPacificDayKey,
   mergeTtsQuotaSnapshots,
@@ -15,13 +15,14 @@ import {
   resolveTopicPreviewSample,
 } from './ttsQuotaTracker';
 
-test('formatQuotaRemainingUsed matches exact Kalan Kota: 03/07 format (remaining/used)', () => {
-  assert.equal(formatQuotaRemainingUsed(3, 7), 'Kalan Kota: 03/07');
-  assert.equal(formatQuotaRemainingUsed(10, 0), 'Kalan Kota: 10/00');
-  assert.equal(formatQuotaRemainingUsed(0, 10), 'Kalan Kota: 00/10');
+test('formatRemainingQuota shows only what is left, e.g. Gemini Kota: 7', () => {
+  assert.equal(formatRemainingQuota(7), 'Gemini Kota: 7');
+  assert.equal(formatRemainingQuota(10), 'Gemini Kota: 10');
+  assert.equal(formatRemainingQuota(0), 'Gemini Kota: 0');
+  assert.equal(formatRemainingQuota(-2), 'Gemini Kota: 0');
 });
 
-test('quota state tracks successes, formats 03/07 after 7 uses, and syncs 429 PerDay exhaustion cleanly', () => {
+test('quota state tracks successes, shows 3 left after 7 uses, and syncs 429 PerDay exhaustion cleanly', () => {
   const baseNow = Date.UTC(2026, 11, 11, 12, 0, 0);
   let state = createEmptyQuotaState(baseNow);
 
@@ -32,7 +33,7 @@ test('quota state tracks successes, formats 03/07 after 7 uses, and syncs 429 Pe
   assert.equal(snap7.remainingToday, 3);
   assert.equal(snap7.usedToday, 7);
   assert.equal(snap7.dailyLimit, 10);
-  assert.equal(snap7.formattedBadge, 'Kalan Kota: 03/07');
+  assert.equal(snap7.formattedBadge, 'Gemini Kota: 3');
   assert.equal(snap7.isExhausted, false);
 
   const errMsg =
@@ -46,16 +47,16 @@ test('quota state tracks successes, formats 03/07 after 7 uses, and syncs 429 Pe
   const snapExhausted = computeTtsQuotaSnapshot(state, baseNow);
   assert.equal(snapExhausted.remainingToday, 0);
   assert.equal(snapExhausted.usedToday, 10);
-  assert.equal(snapExhausted.formattedBadge, 'Kalan Kota: 00/10');
+  assert.equal(snapExhausted.formattedBadge, 'Gemini Kota: 0');
   assert.equal(snapExhausted.isExhausted, true);
   assert.ok(snapExhausted.resetAtIso);
 
-  // After reset timestamp passes, quota rolls back to 10/00 automatically
+  // After reset timestamp passes, quota rolls back to 10 left automatically
   const afterReset = baseNow + 70400 * 1000;
   const snapReset = computeTtsQuotaSnapshot(state, afterReset);
   assert.equal(snapReset.remainingToday, 10);
   assert.equal(snapReset.usedToday, 0);
-  assert.equal(snapReset.formattedBadge, 'Kalan Kota: 10/00');
+  assert.equal(snapReset.formattedBadge, 'Gemini Kota: 10');
 });
 
 test('parseDailyQuotaErrorDetails extracts limit and retryDelay accurately', () => {
@@ -108,21 +109,21 @@ test('mergeTtsQuotaSnapshots preserves same-day exhausted state across restarts 
       ...freshServer,
       usedToday: 10,
       remainingToday: 0,
-      formattedBadge: 'Kalan Kota: 00/10',
+      formattedBadge: 'Gemini Kota: 0',
       isExhausted: true,
       resetAtIso: new Date(day1Now + 12 * 3600 * 1000).toISOString(),
     },
   };
 
   const mergedSameDay = mergeTtsQuotaSnapshots(freshServer, localExhausted, day1Now);
-  assert.equal(mergedSameDay.formattedBadge, 'Kalan Kota: 00/10');
+  assert.equal(mergedSameDay.formattedBadge, 'Gemini Kota: 0');
   assert.equal(mergedSameDay.isExhausted, true);
 
   // Next Pacific day rolls over cleanly to fresh server snapshot
   const day2Now = day1Now + 24 * 3600 * 1000;
   const freshDay2Server = computeTtsQuotaSnapshot(createEmptyQuotaState(day2Now), day2Now);
   const mergedNextDay = mergeTtsQuotaSnapshots(freshDay2Server, localExhausted, day2Now);
-  assert.equal(mergedNextDay.formattedBadge, 'Kalan Kota: 10/00');
+  assert.equal(mergedNextDay.formattedBadge, 'Gemini Kota: 10');
   assert.equal(mergedNextDay.isExhausted, false);
 });
 
@@ -161,3 +162,16 @@ test('formatQuotaResetCountdownTr and estimateVoiceoverQuotaCost format clean Tu
   assert.equal(buildGemini.minCost, 2);
 });
 
+
+test('a new API key does not inherit the old key\'s exhausted count from the browser', () => {
+  const now = Date.now();
+  const day = getPacificDayKey(now);
+  const oldKeySnap = {...computeTtsQuotaSnapshot(createEmptyQuotaState(now), now), usedToday: 10, remainingToday: 0, isExhausted: true, keyId: 'oldkey'};
+  const freshNewKey = {...computeTtsQuotaSnapshot(createEmptyQuotaState(now), now), keyId: 'newkey'};
+  const merged = mergeTtsQuotaSnapshots(freshNewKey, {dayKey: day, snapshot: oldKeySnap}, now);
+  assert.equal(merged.remainingToday, 10);
+  assert.equal(merged.formattedBadge, 'Gemini Kota: 10');
+  // Same key still merges conservatively
+  const sameKey = mergeTtsQuotaSnapshots({...freshNewKey, keyId: 'oldkey'}, {dayKey: day, snapshot: oldKeySnap}, now);
+  assert.equal(sameKey.remainingToday, 0);
+});

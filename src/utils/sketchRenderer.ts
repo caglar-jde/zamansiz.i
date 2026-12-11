@@ -5,6 +5,13 @@
  */
 
 import type {SceneMood, SceneSetting} from './sceneVisuals';
+import type {FaceParams} from './characterEmotion';
+
+/**
+ * Feeling of the hero for the frame being drawn (set by drawAnimatedSketchScene).
+ * null = the original calm face.
+ */
+let activeFace: FaceParams | null = null;
 
 export type ThemeCategory = 'hayat_dersi' | 'filozof' | 'psikoloji' | 'iliskiler';
 export type VisualDensity =
@@ -407,6 +414,87 @@ function drawSketchbookTunic(
 }
 
 /**
+ * Eyes, brows, mouth and a tear drawn from the scene's feeling, in the same small ink style.
+ */
+function drawExpressiveFace(
+  ctx: CanvasRenderingContext2D,
+  face: FaceParams,
+  leftEyeX: number,
+  rightEyeX: number,
+  eyeY: number,
+  isBlinking: boolean,
+  timeSec: number,
+  strokeRgb: string,
+  eyeHex: string,
+) {
+  ctx.fillStyle = eyeHex;
+  ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 1.5;
+
+  // Eyes: open dots that narrow with the feeling, or closed lids
+  const open = isBlinking ? 0 : face.eyeOpen;
+  for (const ex of [leftEyeX, rightEyeX]) {
+    if (open < 0.28) {
+      // closed: a soft downward lid line (grief / quiet)
+      ctx.beginPath();
+      ctx.moveTo(ex - 2.5, eyeY - 0.2);
+      ctx.quadraticCurveTo(ex, eyeY + 1.5, ex + 2.5, eyeY - 0.2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(ex, eyeY + (1 - open) * 0.7, 2.0, Math.max(0.9, 2.4 * open), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Brows: only when the feeling is clear, inner ends rise in sorrow/worry, drop in anger
+  if (Math.abs(face.browInnerLift) > 0.12 || Math.abs(face.browRaise) > 0.12) {
+    const baseY = eyeY - 5.6 - face.browRaise * 1.8;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    // left brow: outer (left) -> inner (right)
+    ctx.moveTo(leftEyeX - 3.3, baseY + face.browInnerLift * 0.9);
+    ctx.lineTo(leftEyeX + 2.7, baseY - face.browInnerLift * 2.1);
+    // right brow: inner (left) -> outer (right)
+    ctx.moveTo(rightEyeX - 2.7, baseY - face.browInnerLift * 2.1);
+    ctx.lineTo(rightEyeX + 3.3, baseY + face.browInnerLift * 0.9);
+    ctx.stroke();
+  }
+
+  // Mouth: smile / flat / frown, or a small open "o" when breathless or startled
+  const mouthX = (leftEyeX + rightEyeX) / 2;
+  const mouthY = eyeY + 7.8;
+  ctx.lineWidth = 1.45;
+  if (face.mouthOpen > 0.18) {
+    ctx.beginPath();
+    ctx.ellipse(mouthX, mouthY + 0.4, 1.6 + face.mouthOpen * 0.8, 1.1 + face.mouthOpen * 1.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    const c = face.mouthCurve;
+    ctx.beginPath();
+    ctx.moveTo(mouthX - 2.9, mouthY - c * 1.1);
+    ctx.quadraticCurveTo(mouthX, mouthY + c * 2.4, mouthX + 2.9, mouthY - c * 1.1);
+    ctx.stroke();
+  }
+
+  // A single tear slowly running down the cheek
+  if (face.tear > 0.05) {
+    const cycle = (timeSec * 0.32) % 1;
+    const fall = cycle * 11;
+    const alpha = face.tear * (cycle < 0.85 ? 0.75 : (1 - cycle) * 5);
+    const tx = leftEyeX - 1.2;
+    const ty = eyeY + 3.2 + fall;
+    ctx.fillStyle = `rgba(110, 145, 172, ${Math.max(0, alpha).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty - 3.2);
+    ctx.quadraticCurveTo(tx + 2.1, ty, tx, ty + 2);
+    ctx.quadraticCurveTo(tx - 2.1, ty, tx, ty - 3.2);
+    ctx.fill();
+  }
+}
+
+/**
  * Brushed round sketchbook head with organic variable-pressure ink contour, dry-brush echoes,
  * subtle inner ink wash, tiny low-set dot eyes, and minimal dash mouth.
  */
@@ -423,9 +511,19 @@ function drawSketchbookHead(
   eyeHex: string,
   fillBg: string,
 ) {
+  const face = activeFace;
   ctx.save();
-  ctx.translate(headX, headY);
-  ctx.rotate(tiltRad);
+  if (face) {
+    // body language: head sinks in sorrow, lifts in hope, trembles in fear
+    const shakeX = face.tremble * Math.sin(timeSec * 23.7) * 0.8;
+    const shakeY = face.tremble * Math.sin(timeSec * 19.3 + 1.1) * 0.5;
+    ctx.translate(headX + shakeX, headY + face.headDrop + shakeY);
+    ctx.rotate(tiltRad + face.headTilt);
+    lookY += face.gazeY;
+  } else {
+    ctx.translate(headX, headY);
+    ctx.rotate(tiltRad);
+  }
 
   const blinkCycle = timeSec % 3.6;
   const isBlinking = timeSec > 0 && blinkCycle > 3.45 && blinkCycle < 3.57;
@@ -484,6 +582,12 @@ function drawSketchbookHead(
   ctx.fillStyle = eyeHex;
   ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
   ctx.lineWidth = 1.5;
+
+  if (face) {
+    drawExpressiveFace(ctx, face, leftEyeX, rightEyeX, eyeY, isBlinking, timeSec, strokeRgb, eyeHex);
+    ctx.restore();
+    return;
+  }
 
   if (isBlinking) {
     ctx.beginPath();
@@ -664,7 +768,8 @@ function drawSceneOneCharacter(
   const headR = 30;
   const arcEase = smoothEase(sceneProgress);
   const entryEase = easeOutCubic(Math.min(1, sceneProgress / 0.22));
-  const breath = Math.sin(timeSec * 1.9) * 2.4;
+  const breath =
+    Math.sin(timeSec * 1.9 * (activeFace?.breathRate ?? 1)) * 2.4 * (activeFace?.breathDepth ?? 1);
 
   // 1. SITTING CROSS-LEGGED (faithful to kintsugi_ref_two.jpg)
   if (pose === 'sitting_looking') {
@@ -2873,6 +2978,8 @@ export function drawAnimatedSketchScene(
     height: number;
     sceneProgress?: number;
     sceneIndex?: number;
+    /** feeling of the hero at this moment (from the narration text) */
+    face?: FaceParams;
   },
   timeSec = 0,
 ) {
@@ -2976,6 +3083,7 @@ export function drawAnimatedSketchScene(
     ctx.scale(heroScale, heroScale);
     ctx.translate(-primaryX, -groundY);
 
+    activeFace = options.face ?? null;
     const handCoords = drawSceneOneCharacter(
       ctx,
       options.pose,
@@ -2990,6 +3098,7 @@ export function drawAnimatedSketchScene(
       palette.accentHex,
       '#F4EDE0',
     );
+    activeFace = null;
     if (!handCoords.propHandledInline) {
       const propX = hasCompanion ? primaryX + 74 : handCoords.handX;
       const propY = hasCompanion && activeSetting === 'tea_room' ? groundY - 20 : handCoords.handY;

@@ -8,6 +8,8 @@ export interface CuratedPopularHeadline {
   trendReason: string;
   trendTag: string;
   alternativeTitles: string[];
+  /** Japanese proverb / life concept (shown under the "Japon Kavramları" filter) */
+  japanese?: boolean;
 }
 
 export const CURATED_POPULAR_HEADLINES_TR: CuratedPopularHeadline[] = [
@@ -95,6 +97,66 @@ export const CURATED_POPULAR_HEADLINES_TR: CuratedPopularHeadline[] = [
       'Az Konuşup Derin Yaşamanın Sırrı',
     ],
   },
+  {
+    id: 'pop-tr-jp-1',
+    topic: 'Ikigai: Sabah Seni Yataktan Kaldıran Şey',
+    shortLabel: 'Ikigai',
+    category: 'hayat_dersi',
+    trendReason:
+      'Anlam ve tükenmişlik arasında sıkışan kuşağın en çok kaydettiği Japon yaşam felsefesi.',
+    trendTag: 'Japon Bilgeliği',
+    alternativeTitles: [
+      'Yaşamak İçin Bir Sebebin Var mı?',
+      'Japonların Uzun ve Anlamlı Yaşam Sırrı',
+      'Sevdiğin Şey ile Dünyanın İhtiyacı Arasında',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-tr-jp-2',
+    topic: 'Nanakorobi Yaoki: Yedi Kez Düş, Sekiz Kez Kalk',
+    shortLabel: 'Nanakorobi Yaoki',
+    category: 'hayat_dersi',
+    trendReason:
+      'Başarısızlıktan sonra yeniden ayağa kalkmayı anlatan bu Japon atasözü motivasyon içeriklerinde çok paylaşılıyor.',
+    trendTag: 'Japon Atasözü',
+    alternativeTitles: [
+      'Düşmek Değil, Kalkmamak Kaybettirir',
+      'Bir Japon Atasözünün Sana Söyledikleri',
+      'Sekizinci Kez Kalkanların Hikâyesi',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-tr-jp-3',
+    topic: 'Wabi-Sabi: Kusurlu Olanın Sessiz Güzelliği',
+    shortLabel: 'Wabi-Sabi',
+    category: 'hayat_dersi',
+    trendReason:
+      'Mükemmeliyetçilik yorgunluğuna karşı kusuru kabul etmeyi öğreten kavram yüksek kaydetme alıyor.',
+    trendTag: 'Japon Bilgeliği',
+    alternativeTitles: [
+      'Mükemmel Olmak Zorunda Değilsin',
+      'Eskiyen Şeylerin Güzelliği',
+      'Japonların Kusura Bakışı',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-tr-jp-4',
+    topic: 'Ichigo Ichie: Bu An Bir Daha Asla Gelmeyecek',
+    shortLabel: 'Ichigo Ichie',
+    category: 'hayat_dersi',
+    trendReason:
+      'Ekran başında kaçırılan anlara dair farkındalık yaratan bu kavram duygusal yorumlar topluyor.',
+    trendTag: 'Derin Etki',
+    alternativeTitles: [
+      'Her Karşılaşma Bir Kez Yaşanır',
+      'Son Kez Olduğunu Bilseydin',
+      'Anı Kaçıranların Pişmanlığı',
+    ],
+    japanese: true,
+  },
 ];
 
 export const CURATED_POPULAR_HEADLINES_EN: CuratedPopularHeadline[] = [
@@ -168,6 +230,66 @@ export const CURATED_POPULAR_HEADLINES_EN: CuratedPopularHeadline[] = [
       'The Day You Choose Yourself Changes Everything',
     ],
   },
+  {
+    id: 'pop-en-jp-1',
+    topic: 'Ikigai: The Reason You Get Out of Bed',
+    shortLabel: 'Ikigai',
+    category: 'hayat_dersi',
+    trendReason:
+      'A Japanese philosophy of purpose that resonates with a burnt-out generation.',
+    trendTag: 'Japanese Wisdom',
+    alternativeTitles: [
+      'Do You Have a Reason to Live?',
+      'The Japanese Secret to a Meaningful Life',
+      'Where What You Love Meets What the World Needs',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-en-jp-2',
+    topic: 'Nanakorobi Yaoki: Fall Seven Times, Stand Up Eight',
+    shortLabel: 'Nanakorobi Yaoki',
+    category: 'hayat_dersi',
+    trendReason:
+      'A Japanese proverb about resilience that is widely shared in motivation feeds.',
+    trendTag: 'Japanese Proverb',
+    alternativeTitles: [
+      'Falling Is Not Failing',
+      'What One Japanese Proverb Teaches You',
+      'The Eighth Time You Stand Up',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-en-jp-3',
+    topic: 'Wabi-Sabi: The Quiet Beauty of Imperfection',
+    shortLabel: 'Wabi-Sabi',
+    category: 'hayat_dersi',
+    trendReason:
+      'An antidote to perfectionism fatigue that earns high saves.',
+    trendTag: 'Japanese Wisdom',
+    alternativeTitles: [
+      'You Do Not Have to Be Perfect',
+      'The Beauty of Things That Age',
+      'How the Japanese See Flaws',
+    ],
+    japanese: true,
+  },
+  {
+    id: 'pop-en-jp-4',
+    topic: 'Ichigo Ichie: This Moment Will Never Come Again',
+    shortLabel: 'Ichigo Ichie',
+    category: 'hayat_dersi',
+    trendReason:
+      'A reminder about presence that draws emotional comments in a screen-heavy age.',
+    trendTag: 'Deep Resonance',
+    alternativeTitles: [
+      'Every Encounter Happens Only Once',
+      'If You Knew It Was the Last Time',
+      'The Moments We Scroll Past',
+    ],
+    japanese: true,
+  },
 ];
 
 export function sanitizeAlternativeTitles(
@@ -223,7 +345,7 @@ export function sanitizeAlternativeTitles(
 }
 
 export function getPopularAlternativeHeadlines(options: {
-  categoryFilter: 'all' | ThemeCategory;
+  categoryFilter: 'all' | 'japon' | ThemeCategory;
   languageMode: 'tr' | 'en' | 'bilingual';
   excludedTopicKeys?: Set<string>;
 }): CuratedPopularHeadline[] {
@@ -234,7 +356,9 @@ export function getPopularAlternativeHeadlines(options: {
       : CURATED_POPULAR_HEADLINES_TR;
 
   return source.filter((item) => {
-    if (categoryFilter !== 'all' && item.category !== categoryFilter) {
+    if (categoryFilter === 'japon') {
+      if (!item.japanese) return false;
+    } else if (categoryFilter !== 'all' && item.category !== categoryFilter) {
       return false;
     }
     if (excludedTopicKeys?.has(item.topic.trim().toLocaleLowerCase('tr-TR'))) {

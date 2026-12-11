@@ -6,6 +6,7 @@ import {
   detectSpeechTimelineFromPcm,
   resolveGlobalWordIndexAtTime,
   resolveSyncedSubtitleState,
+  resolveWeightedWordPositionFromProgress,
 } from './subtitleTiming';
 
 function makeToneSignal(
@@ -111,4 +112,39 @@ test('resolveSyncedSubtitleState keeps chunk 1 on screen until narrator actually
   });
   assert.ok(stateAtChunk2.chunkStartIndex > 0);
   assert.equal(stateAtChunk2.words[stateAtChunk2.activeWordIndex], 'Ve');
+});
+
+test('karaoke fill: active word progress follows the audio timeline inside the word', () => {
+  const timeline = {
+    text: 'bir iki üç',
+    durationSec: 3,
+    speechStartSec: 0,
+    speechEndSec: 3,
+    words: [
+      {word: 'bir', index: 0, startSec: 0, endSec: 1},
+      {word: 'iki', index: 1, startSec: 1, endSec: 2},
+      {word: 'üç', index: 2, startSec: 2, endSec: 3},
+    ],
+  };
+  const mid = resolveSyncedSubtitleState({text: 'bir iki üç', progress: 0, audioTimeline: timeline, audioElapsedSec: 1.25});
+  assert.equal(mid.activeWordIndex, 1);
+  assert.ok(Math.abs(mid.activeWordProgress - 0.25) < 1e-9);
+  const end = resolveSyncedSubtitleState({text: 'bir iki üç', progress: 0, audioTimeline: timeline, audioElapsedSec: 2.99});
+  assert.equal(end.activeWordIndex, 2);
+  assert.ok(end.activeWordProgress > 0.95);
+});
+
+test('karaoke fill: weighted progress gives a 0..1 fraction that grows within a word', () => {
+  const words = ['Neden', 'başkalarının', 'erken', 'açan'];
+  let lastIndex = -1;
+  let lastFraction = -1;
+  for (let p = 0; p < 1; p += 0.01) {
+    const {index, fraction} = resolveWeightedWordPositionFromProgress(words, p);
+    assert.ok(fraction >= 0 && fraction <= 1);
+    if (index === lastIndex) assert.ok(fraction >= lastFraction);
+    assert.ok(index >= lastIndex);
+    lastIndex = index;
+    lastFraction = fraction;
+  }
+  assert.equal(lastIndex, words.length - 1);
 });

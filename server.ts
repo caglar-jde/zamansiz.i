@@ -10,6 +10,10 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {registerInstagramRoutes} from './server/instagramRoutes.ts';
 import {resolveFfmpegBinary} from './server/mp4Transcoder.ts';
+import {
+  detectPeakStartOffsetFromSamples,
+  MUSIC_CLIP_DURATION_SEC,
+} from './src/utils/darkwaveSynth.ts';
 import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
 import {
   extractErrorMessage,
@@ -50,9 +54,24 @@ import {
   float32ToInt16Buffer,
   int16BufferToFloat32,
   spliceLeadAndNaturalWhisperPcm,
-  synthesizeNaturalWhisperPcm,
+  synthesizeLpcWhisperPcm,
 } from './src/utils/whisperDsp.ts';
 import {sanitizeAlternativeTitles} from './src/utils/trendingTitles.ts';
+import {
+  TURKISH_LONG_VOWEL_PROMPT_RULE,
+  applyTurkishLongVowelMarksDeep,
+} from './src/utils/turkishLongVowels.ts';
+import {
+  ELEVENLABS_MODEL_ID,
+  ELEVENLABS_OUTPUT_FORMAT,
+  buildElevenLabsSceneText,
+  describeElevenLabsError,
+  resolveElevenLabsVoice,
+} from './src/utils/elevenLabsTts.ts';
+import {
+  getCarouselAngle,
+  normalizeCarouselAngleResult,
+} from './src/utils/carouselAngles.ts';
 import {
   buildBatchedTtsScript,
   ensureWavBuffer,
@@ -75,11 +94,25 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const DISK_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-tts-cache');
-const TTS_QUOTA_STATE_PATH = path.join(DISK_CACHE_DIR, 'tts-quota-state-v1.json');
+// One quota counter per API key (only a short fingerprint is used, never the key),
+// so switching to a different Gemini key starts with its own fresh daily count
+const GEMINI_KEY_FINGERPRINT = crypto
+  .createHash('sha256')
+  .update(String(process.env.GEMINI_API_KEY ?? ''))
+  .digest('hex')
+  .slice(0, 12);
+const TTS_QUOTA_STATE_PATH = path.join(
+  DISK_CACHE_DIR,
+  `tts-quota-state-v2-${GEMINI_KEY_FINGERPRINT}.json`,
+);
 const SCRIPT_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-script-cache');
 const TRENDING_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-trends-cache');
 const MUSIC_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-music-cache');
+// Voice preview samples live in the project folder (not temp) so each voice's
+// fixed sample costs Gemini quota only once, ever.
+const VOICE_SAMPLE_DIR = path.join(__dirname, '.cache', 'voice-samples');
 try {
+  fs.mkdirSync(VOICE_SAMPLE_DIR, {recursive: true});
   fs.mkdirSync(DISK_CACHE_DIR, {recursive: true});
   fs.mkdirSync(SCRIPT_CACHE_DIR, {recursive: true});
   fs.mkdirSync(TRENDING_CACHE_DIR, {recursive: true});
@@ -88,8 +121,14 @@ try {
   // ignore tmp mkdir errors
 }
 
+const LEGACY_TTS_QUOTA_STATE_PATH = path.join(DISK_CACHE_DIR, 'tts-quota-state-v1.json');
+
 function loadPersistedTtsQuotaState(): PersistedTtsQuotaState {
   try {
+    // One-time move: the old shared counter belonged to the key in use at that time
+    if (!fs.existsSync(TTS_QUOTA_STATE_PATH) && fs.existsSync(LEGACY_TTS_QUOTA_STATE_PATH)) {
+      fs.renameSync(LEGACY_TTS_QUOTA_STATE_PATH, TTS_QUOTA_STATE_PATH);
+    }
     if (fs.existsSync(TTS_QUOTA_STATE_PATH)) {
       const parsed = JSON.parse(
         fs.readFileSync(TTS_QUOTA_STATE_PATH, 'utf-8'),
@@ -124,7 +163,7 @@ function getTtsQuotaSnapshot(): TtsQuotaSnapshot {
   } else {
     ttsQuotaState = normalized;
   }
-  return computeTtsQuotaSnapshot(ttsQuotaState);
+  return {...computeTtsQuotaSnapshot(ttsQuotaState), keyId: GEMINI_KEY_FINGERPRINT};
 }
 
 const INCOMPETECH_CATALOG_URL =
@@ -396,9 +435,12 @@ async function startServer() {
         'psikoloji',
         'iliskiler',
       ]);
+      // "japon" is a filter only: its topics are stored under the "hayat_dersi" theme
+      const isJapaneseFilter = body.categoryFilter === 'japon';
       const categoryFilter =
-        body.categoryFilter && allowedCategories.has(body.categoryFilter)
-          ? body.categoryFilter
+        isJapaneseFilter ||
+        (body.categoryFilter && allowedCategories.has(body.categoryFilter))
+          ? (body.categoryFilter as string)
           : 'all';
       const languageMode = body.languageMode ?? 'tr';
       const excludeTopics = Array.isArray(body.excludeTopics)
@@ -442,6 +484,7 @@ async function startServer() {
         filozof: 'Sadece "filozof" (Filozof Hikâyeleri, Stoacılık, varoluşçuluk, Camus, Nietzsche, Schopenhauer, Seneca, Jung)',
         psikoloji: 'Sadece "psikoloji" (Psikoloji & Deneyler, dijital tükenmişlik, aşırı düşünme, dopamin, sessiz yorgunluk, bilişsel tuzaklar)',
         iliskiler: 'Sadece "iliskiler" (İlişkiler & Duygular, modern yalnızlık, bağlanma biçimleri, sınır koyma, duygusal mesafe)',
+        japon: 'Sadece Japon atasözleri ve Japon yaşam kavramları (ör. ikigai, kintsugi, wabi-sabi, mono no aware, ichigo ichie, komorebi, oubaitori, shinrin-yoku, kaizen, gaman, mottainai, yūgen, shoganai, ma, "Nanakorobi yaoki" — yedi kez düş sekiz kez kalk gibi atasözleri). Her konu tek bir Japon kavramını veya atasözünü merkeze alsın, kavramın Japonca adını başlıkta geçirsin ve onu günümüz insanının hayatına bağlasın. Bu filtrede category alanını "hayat_dersi" yaz.',
       };
 
       const excludeClause =
@@ -452,7 +495,8 @@ async function startServer() {
       const promptText = [
         `Bugünün tarihi: ${todayIso}.`,
         'Sen Instagram Reels, TikTok ve YouTube Shorts üzerinde yüksek kaydetme, paylaşım ve yorum alan "Zamansız\'ı (@zamansiz.i)" kanalı için minimalist felsefe, psikoloji, ilişkiler ve hayat dersi içeriklerinin canlı gündem editörüsün.',
-        'Google Arama verilerini kullanarak şu an sosyal medyada, popüler psikoloji/felsefe topluluklarında ve modern insanın gündeminde en çok yankı uyandıran, insanların "tam beni anlatıyor" diyerek kaydedeceği ve paylaşacağı tam 5 adet güncel, derin ve vurucu video konusu belirle. Kintsugi konusunu önerme.',
+        'Google Arama verilerini kullanarak şu an sosyal medyada, popüler psikoloji/felsefe topluluklarında ve modern insanın gündeminde en çok yankı uyandıran, insanların "tam beni anlatıyor" diyerek kaydedeceği ve paylaşacağı tam 5 adet güncel, derin ve vurucu video konusu belirle.',
+        isJapaneseFilter ? '' : 'Kintsugi konusunu önerme.',
         `Kategori Odağı: ${categoryLabelMap[categoryFilter]}`,
         isEnglish
           ? 'Dil: Tüm başlıkları (topic, shortLabel), pulseSummary, trendReason ve trendTag alanlarını doğal, edebi İNGİLİZCE yaz.'
@@ -581,7 +625,7 @@ async function startServer() {
           const rawCat = String(item.category ?? '').trim();
           const validCat = allowedCategories.has(rawCat)
             ? (rawCat as TrendingTopicItem['category'])
-            : categoryFilter !== 'all'
+            : categoryFilter !== 'all' && !isJapaneseFilter
               ? (categoryFilter as TrendingTopicItem['category'])
               : 'hayat_dersi';
           return {
@@ -677,9 +721,9 @@ async function startServer() {
         text: [
           'Listen carefully to the uploaded/recorded speaker voice sample.',
           'Analyze pitch register, warmth, speaking pace, cadence, breathiness, and emotional delivery.',
-          'Select the single closest matching narrator voice from: Kore (crystal-clear clean warm studio storyteller), Charon (deep calm baritone), Fenrir (resonant weighty documentary), Puck (clear youthful brisk storyteller).',
+          'Select the single closest matching narrator voice from these MALE voices only: Charon (deep calm baritone), Fenrir (resonant weighty documentary), Puck (clear youthful brisk storyteller).',
           'Return JSON with:',
-          '- matchedVoice: exact name from [Kore, Charon, Fenrir, Puck]',
+          '- matchedVoice: exact name from [Charon, Fenrir, Puck]',
           '- profileSummary: 1 concise Turkish sentence describing the detected voice tone and pace (e.g. "Kalın bariton tını, ağır tempolu ve yakın mikrofon anlatım")',
           '- stylePrompt: detailed English Voice Design instruction for Gemini TTS so it mirrors this speaker’s pace, pitch energy, pauses, and warmth when speaking Turkish.',
         ].join('\n'),
@@ -712,11 +756,11 @@ async function startServer() {
         stylePrompt?: string;
       };
 
-      const allowed = new Set(['Kore', 'Charon', 'Fenrir', 'Puck']);
+      const allowed = new Set(['Charon', 'Fenrir', 'Puck']);
       const matchedVoice =
         parsed.matchedVoice && allowed.has(parsed.matchedVoice)
           ? parsed.matchedVoice
-          : 'Kore';
+          : 'Charon';
 
       res.json({
         matchedVoice,
@@ -820,6 +864,7 @@ async function startServer() {
         'Bu içerik için tam olarak 5 sahnelik, akıcı, vurucu ve kendi içinde tutarlı bir video senaryosu üret.',
         'AYRICA "hookOptions" dizisinde bu KONUYA ve SAHNE 2-5 AKIŞINA %100 BAĞLI 3 farklı Sahne-1 giriş kancası alternatifi üret (style değerleri sırasıyla: "question", "philosopher_quote", "confrontation"). Her biri Sahne 2 dış sesine doğal bir geçiş yapmalı; alakasız genel klişe cümleler YAZMA.',
         'Kurallar:',
+        TURKISH_LONG_VOWEL_PROMPT_RULE,
         '- ÇOK ÖNEMLİ — BİREBİR SENKRON METİN: Her sahnede ve her hookOption öğesinde "caption" ve "voiceover" BİREBİR AYNI CÜMLE OLMAK ZORUNDADIR (10-16 kelimelik akıcı, tek nefeste okunan vurucu metin). İzleyici ekranda okuduğu kelimeleri harfi harfine anlatıcıdan duymalıdır; asla farklı veya özet bir metin yazma.',
         '- KAYDIRMALI POST (CAROUSEL) EDEBİ DERİNLİK KURALLARI — ÇOK ÖNEMLİ: Her sahnede "carouselHeadline" (2-5 kelimelik şiirsel, çarpıcı başlık) ve "carouselSummary" (15-24 kelimelik, 1-2 kısa cümlelik, kalbe dokunan, edebi, duygu ve hissiyat dolu özlü metin) üret. Bu metin Reels "caption" / "voiceover" cümlelerinin BİREBİR KOPYASI OLMAMALI; aynı zamanda kuru, soğuk kişisel gelişim sloganı gibi de olmamalı — Zamansız\'ı (@zamansiz.i) üslubunda az sözle derin bir his bırakan, okuyanı duraksatan edebi cümleler yaz.',
         '- PAYLAŞIM AÇIKLAMASI & HASHTAGLER ("socialCopy"): Konuyla %100 bağlantılı olarak "reelsCaption" (kısa kanca + 2-3 satırlık düşündürücü özet + kaydet/yorum CTA + @zamansiz.i), "carouselCaption" (kaydırmaya ve kaydetmeye davet eden ayrı edebi açıklama + soru + @zamansiz.i) ve "hashtags" (TAM OLARAK 5 ADET konuyla doğrudan ilgili, popüler ve viral keşfet odaklı #hashtag — #zamansizi veya #zamansiz.i EKLEME; Türkçe karakterli ve ASCII yazımlardan hangisi Instagram keşfet ve doğru hedef kitle için daha güçlüyse onu seç, aynı kelimenin hem Türkçe hem ASCII halini tekrarlama) üret.',
@@ -1051,7 +1096,7 @@ async function startServer() {
       } catch {
         // ignore disk write errors
       }
-      res.json(parsed);
+      res.json(applyTurkishLongVowelMarksDeep(parsed));
     } catch (error) {
       const rawMsg = getErrorMessage(error);
       if (isDailyQuotaError(error)) {
@@ -1124,6 +1169,7 @@ async function startServer() {
         '3. style: "confrontation" -> Konunun tam kalbine dokunan, Sahne 2 ile bütünleşen sarsıcı ama gerçekçi yüzleşme cümlesi.',
         'Kurallar:',
         '- Her hookOption doğrudan Sahne 2 metnine akmalı; konuyla ilgisiz genel klişeler yazma.',
+        TURKISH_LONG_VOWEL_PROMPT_RULE,
         '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI CÜMLE OLMAK ZORUNDADIR (10-16 kelimelik hem ekranda okunan hem seslendirilen senkron kanca metni).',
       ].join('\n');
 
@@ -1169,7 +1215,7 @@ async function startServer() {
         const synced = String(h.voiceover || h.caption || '').trim();
         return {...h, caption: synced, voiceover: synced};
       });
-      res.json({hookOptions: syncedHooks});
+      res.json({hookOptions: applyTurkishLongVowelMarksDeep(syncedHooks)});
     } catch (error) {
       if (isDailyQuotaError(error)) {
         res.status(429).json({
@@ -1182,6 +1228,107 @@ async function startServer() {
       console.error('Generate hooks error:', getErrorMessage(error));
       res.status(500).json({
         error: `Konuya özel kancalar üretilemedi: ${getErrorMessage(error)}`,
+      });
+    }
+  });
+
+  // Rewrites only the carousel post text from a different angle than the Reels
+  app.post('/api/generate-carousel-angle', async (req, res) => {
+    try {
+      const {ai} = getClients();
+      const body = (req.body ?? {}) as {
+        topic?: string;
+        videoTitle?: string;
+        angle?: string;
+        languageMode?: 'tr' | 'en' | 'bilingual';
+        scenes?: Array<{id: number; caption?: string; voiceover?: string}>;
+      };
+      const scenes = Array.isArray(body.scenes) ? body.scenes.slice(0, 8) : [];
+      const topic = String(body.topic ?? '').trim().slice(0, 200);
+      const videoTitle = String(body.videoTitle ?? '').trim().slice(0, 200);
+      const hasScript = scenes.some((sc) => String(sc.voiceover ?? '').trim());
+      if (scenes.length === 0 || (!topic && !videoTitle && !hasScript)) {
+        res.status(400).json({
+          error: 'Önce bir video konusu veya senaryo hazırlanmalı.',
+        });
+        return;
+      }
+
+      const angle = getCarouselAngle(body.angle);
+      const isEnglish = body.languageMode === 'en';
+      const reelsDigest = scenes
+        .map((sc, i) => `Sahne ${i + 1}: ${String(sc.voiceover || sc.caption || '').trim().slice(0, 400)}`)
+        .join('\n');
+
+      const promptText = [
+        'Sen "Zamansız\'ı (@zamansiz.i)" hesabı için psikoloji, felsefe ve melankoli temalı Instagram kaydırmalı post (carousel) yazarısın.',
+        `Konu: "${topic || videoTitle}"`,
+        videoTitle ? `Reels başlığı: "${videoTitle}"` : '',
+        'Aynı konunun Reels videosu zaten var. Reels metni:',
+        reelsDigest,
+        'GÖREV: Bu Reels\'i İZLEMİŞ birine bile YENİ bir şey veren, kaydedilmeye değer bir kaydırmalı post yaz. Reels cümlelerini tekrar etme veya yeniden ifade etme; konuya farklı bir açıdan bak.',
+        angle.instruction,
+        `Tam olarak ${scenes.length} slayt üret (slides dizisi).`,
+        'Kurallar:',
+        '- carouselHeadline: 2-6 kelime, çarpıcı ve net.',
+        TURKISH_LONG_VOWEL_PROMPT_RULE,
+        '- carouselSummary: 14-28 kelime, 1-2 kısa cümle, sade ve derin; klişe kişisel gelişim sloganı yazma.',
+        '- coverTitle: Kapak başlığı, en fazla 8 kelime; Reels başlığından FARKLI olsun ve açıyı yansıtsın.',
+        '- coverSubtitle: Kapak alt cümlesi, en fazla 14 kelime, kaydırmaya davet etsin.',
+        '- reflectionQuestion: Son slayttaki, okuyanı yorum yazmaya davet eden tek bir soru.',
+        '- carouselCaption: Paylaşım açıklaması: kısa kanca satırı, 2-3 satırlık özet, "kaydet, sonra tekrar bak" daveti, bir soru, Reels videosuna yönlendiren kısa bir satır (örn. "Bu konunun videosu profilde.") ve @zamansiz.i imzası. Hashtag YAZMA.',
+        isEnglish
+          ? '- Tüm metinleri akıcı, doğal İNGİLİZCE yaz.'
+          : '- Tüm metinleri doğal, akıcı TÜRKÇE yaz.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await generateTextWithFallback(ai, {
+        contents: promptText,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              coverTitle: {type: Type.STRING},
+              coverSubtitle: {type: Type.STRING},
+              slides: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    carouselHeadline: {type: Type.STRING},
+                    carouselSummary: {type: Type.STRING},
+                  },
+                  required: ['carouselHeadline', 'carouselSummary'],
+                },
+              },
+              reflectionQuestion: {type: Type.STRING},
+              carouselCaption: {type: Type.STRING},
+            },
+            required: ['coverTitle', 'coverSubtitle', 'slides', 'reflectionQuestion', 'carouselCaption'],
+          },
+        },
+        useThinkingLow: true,
+        fallbackAttempts: 2,
+      });
+
+      const parsed = extractJsonObject((response.text ?? '').trim());
+      const result = normalizeCarouselAngleResult(parsed, scenes.length);
+      result.carouselCaption = result.carouselCaption.replace(/@Zamansiz\.i/gi, '@zamansiz.i');
+      res.json({angle: angle.id, ...applyTurkishLongVowelMarksDeep(result)});
+    } catch (error) {
+      if (isDailyQuotaError(error)) {
+        res.status(429).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Günlük Gemini metin kotası doldu. Post açısı yarın tekrar üretilebilir.',
+        });
+        return;
+      }
+      console.error('Generate carousel angle error:', getErrorMessage(error));
+      res.status(500).json({
+        error: `Post farklı açıyla yazılamadı: ${getErrorMessage(error)}`,
       });
     }
   });
@@ -1386,10 +1533,7 @@ async function startServer() {
 
   async function applyNaturalWhisperToSingleMp3(whisperMp3: Buffer): Promise<Buffer> {
     const pcm = await decodeMp3ToFloat32Pcm(whisperMp3);
-    const whispered = synthesizeNaturalWhisperPcm(pcm, 24000, {
-      targetRmsRatio: 0.58,
-      breathMix: 0.88,
-    });
+    const whispered = synthesizeLpcWhisperPcm(pcm, 24000, {targetRmsRatio: 0.55});
     return encodeFloat32PcmToMp3(whispered);
   }
 
@@ -1415,7 +1559,7 @@ async function startServer() {
     const clipHash = crypto
       .createHash('sha256')
       .update(
-        `neural-v12|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'acoustic-formant-whisper' : 'std'}|${pronouncedText}`,
+        `neural-v16|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'lpc-real-whisper' : 'std'}|${pronouncedText}`,
       )
       .digest('hex');
     const diskCachePath = path.join(DISK_CACHE_DIR, `${clipHash}.json`);
@@ -1563,6 +1707,88 @@ async function startServer() {
     );
   }
 
+  // ---- ElevenLabs (paid credits; never falls back to another engine) ----
+  const getElevenLabsKey = () => String(process.env.ELEVENLABS_API_KEY ?? '').trim();
+  let elevenLabsStatusCache: {at: number; value: ElevenLabsStatus} | null = null;
+  interface ElevenLabsStatus {
+    configured: boolean;
+    remaining: number | null;
+    limit: number | null;
+    resetAtIso: string | null;
+    error?: string;
+  }
+  async function fetchElevenLabsStatus(force = false): Promise<ElevenLabsStatus> {
+    const key = getElevenLabsKey();
+    if (!key) return {configured: false, remaining: null, limit: null, resetAtIso: null};
+    if (!force && elevenLabsStatusCache && Date.now() - elevenLabsStatusCache.at < 20000) {
+      return elevenLabsStatusCache.value;
+    }
+    try {
+      const r = await fetch('https://api.elevenlabs.io/v1/user/subscription', {
+        headers: {'xi-api-key': key},
+      });
+      const t = await r.text();
+      if (!r.ok) {
+        return {configured: true, remaining: null, limit: null, resetAtIso: null, error: describeElevenLabsError(r.status, t)};
+      }
+      const j = JSON.parse(t) as {
+        character_count?: number;
+        character_limit?: number;
+        next_character_count_reset_unix?: number;
+      };
+      const limit = Number(j.character_limit ?? 0);
+      const used = Number(j.character_count ?? 0);
+      const value: ElevenLabsStatus = {
+        configured: true,
+        remaining: Math.max(0, limit - used),
+        limit,
+        resetAtIso: j.next_character_count_reset_unix
+          ? new Date(j.next_character_count_reset_unix * 1000).toISOString()
+          : null,
+      };
+      elevenLabsStatusCache = {at: Date.now(), value};
+      return value;
+    } catch {
+      return {configured: true, remaining: null, limit: null, resetAtIso: null, error: 'ElevenLabs bağlantısı kurulamadı.'};
+    }
+  }
+
+  app.get('/api/elevenlabs-status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(await fetchElevenLabsStatus(true));
+  });
+
+  async function synthesizeElevenLabsClip(
+    text: string,
+    voiceId: string,
+    language: SpeechLanguage,
+  ): Promise<{audioBase64: string; mimeType: string}> {
+    const r = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': getElevenLabsKey(),
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text,
+          model_id: ELEVENLABS_MODEL_ID,
+          ...(language === 'tr' || language === 'en' ? {language_code: language} : {}),
+        }),
+      },
+    );
+    if (!r.ok) {
+      const err = new Error(describeElevenLabsError(r.status, await r.text())) as Error & {status?: number};
+      err.status = r.status;
+      throw err;
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 512) throw new Error('ElevenLabs boş ses döndürdü.');
+    return {audioBase64: buf.toString('base64'), mimeType: 'audio/mpeg'};
+  }
+
   app.get('/api/tts-quota', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({
@@ -1582,6 +1808,8 @@ async function startServer() {
         voiceEngine?: string;
         whisperFinalScene?: boolean;
         isSamplePreview?: boolean;
+        /** Only return an already-saved clip; never call Gemini (404 when not saved). */
+        cacheOnly?: boolean;
       };
 
       const scenes = body.scenes;
@@ -1680,6 +1908,81 @@ async function startServer() {
         scenes: spokenScenes,
       });
 
+      // Mode 0: ElevenLabs (own credits; whisper via its native [whispers] tag)
+      if (voiceEngineMode === 'elevenlabs') {
+        if (!getElevenLabsKey()) {
+          res.status(400).json({
+            error: 'ElevenLabs anahtarı bulunamadı. .env dosyasına ELEVENLABS_API_KEY ekleyip uygulamayı yeniden başlat.',
+            quota: getTtsQuotaSnapshot(),
+          });
+          return;
+        }
+        const elVoice = resolveElevenLabsVoice(body.presetId);
+        const elScenes = spokenScenes.map((s) => {
+          const split = s.isFinalPunch
+            ? splitFinalWhisperClause(s.text, speechLanguage)
+            : null;
+          const requestText = buildElevenLabsSceneText(
+            s.text,
+            split && split.whisperText
+              ? {leadText: split.leadText, whisperText: split.whisperText}
+              : null,
+          );
+          const hash = crypto
+            .createHash('sha256')
+            .update(`eleven-v1|${ELEVENLABS_MODEL_ID}|${elVoice.voiceId}|${speechLanguage}|${requestText}`)
+            .digest('hex');
+          const cachePath = path.join(
+            body.isSamplePreview ? VOICE_SAMPLE_DIR : DISK_CACHE_DIR,
+            `eleven-${hash}.mp3`,
+          );
+          return {id: s.id, requestText, cachePath};
+        });
+        const missing = elScenes.filter((s) => !fs.existsSync(s.cachePath));
+        if (missing.length > 0 && body.cacheOnly) {
+          res.status(404).json({cached: false, quota: getTtsQuotaSnapshot()});
+          return;
+        }
+        try {
+          // One at a time: the free plan allows only a couple of parallel requests
+          for (const s of missing) {
+            const clip = await synthesizeElevenLabsClip(s.requestText, elVoice.voiceId, speechLanguage);
+            try {
+              fs.mkdirSync(path.dirname(s.cachePath), {recursive: true});
+              fs.writeFileSync(s.cachePath, Buffer.from(clip.audioBase64, 'base64'));
+            } catch {
+              // cache write is best-effort
+            }
+          }
+        } catch (err) {
+          const status = (err as {status?: number}).status;
+          res.status(status === 401 || status === 402 || status === 429 ? status : 502).json({
+            error: err instanceof Error ? err.message : String(err),
+            engine: 'elevenlabs' as ResolvedVoiceEngine,
+            quota: getTtsQuotaSnapshot(),
+            elevenLabs: await fetchElevenLabsStatus(true),
+          });
+          return;
+        }
+        const clips: VoiceoverClip[] = elScenes.map((s) => ({
+          id: s.id,
+          audioBase64: fs.readFileSync(s.cachePath).toString('base64'),
+          mimeType: 'audio/mpeg',
+        }));
+        res.json({
+          clips,
+          voiceName,
+          engine: 'elevenlabs' as ResolvedVoiceEngine,
+          engineLabel: `ElevenLabs · ${elVoice.name}`,
+          fallbackUsed: false,
+          batched: false,
+          cached: missing.length === 0,
+          quota: getTtsQuotaSnapshot(),
+          elevenLabs: missing.length > 0 ? await fetchElevenLabsStatus(true) : undefined,
+        });
+        return;
+      }
+
       // Mode 1: Explicit Unlimited Free Neural TTS (zero Gemini quota used)
       if (voiceEngineMode === 'neural_free') {
         const clips = await synthesizeScenesWithNeuralFree(
@@ -1729,7 +2032,10 @@ async function startServer() {
             `gemini-v8|${isFinalPunch ? '31-whisper-tag' : 'std'}|${speechLanguage}|${voiceName}|${text}`,
           )
           .digest('hex');
-        return path.join(DISK_CACHE_DIR, `${clipHash}.json`);
+        return path.join(
+          body.isSamplePreview ? VOICE_SAMPLE_DIR : DISK_CACHE_DIR,
+          `${clipHash}.json`,
+        );
       };
 
       const readGeminiDiskClip = (
@@ -1800,6 +2106,11 @@ async function startServer() {
           cached: true,
           quota: getTtsQuotaSnapshot(),
         });
+        return;
+      }
+
+      if (body.cacheOnly) {
+        res.status(404).json({cached: false, quota: getTtsQuotaSnapshot()});
         return;
       }
 
@@ -2083,42 +2394,9 @@ async function startServer() {
         return;
       }
 
-      // Never silently play a copycat fallback voice during a voice-actor sample preview
-      // OR during a brief 15-second per-minute (RPM) rate limit! Only fall back to
-      // zero-accent Native Turkish Neural TTS when daily Gemini quota is truly exhausted
-      // on full video synthesis.
-      const quotaHit = isDailyQuotaError(geminiError);
-      const rateLimitHit = isRateLimitError(geminiError);
-      if (body.isSamplePreview && (rateLimitHit || !quotaHit)) {
-        throw geminiError;
-      }
-      if (voiceEngineMode === 'auto' && !rateLimitHit) {
-        const rawErr = getErrorMessage(geminiError);
-        console.warn(
-          `Gemini TTS unavailable (${quotaHit ? 'daily quota' : rawErr.slice(0, 140)}); falling back to native Turkish Neural TTS (${neuralProfile.voice}).`,
-        );
-
-        const neuralClips = await synthesizeScenesWithNeuralFree(
-          validScenes,
-          neuralProfile,
-          speechLanguage,
-        );
-        res.json({
-          clips: neuralClips,
-          voiceName,
-          engine: 'neural_free' as ResolvedVoiceEngine,
-          engineLabel: neuralProfile.labelTr,
-          fallbackUsed: true,
-          fallbackReason: quotaHit
-            ? 'Gemini günlük seslendirme kotası dolduğu için saf Türkçe yedek ses motoru devreye girdi.'
-            : 'Gemini seslendirme servisi yoğun olduğu için saf Türkçe yedek ses motoru devreye girdi.',
-          batched: false,
-          cached: false,
-          quota: getTtsQuotaSnapshot(),
-        });
-        return;
-      }
-
+      // No automatic switch to the free Neural voice: when Gemini fails (daily quota,
+      // rate limit or service error) report the error and let the user pick a
+      // "Kotasız" voice manually.
       throw geminiError;
     } catch (error) {
       const rawMsg = getErrorMessage(error);
@@ -2127,7 +2405,7 @@ async function startServer() {
         res.status(429).json({
           code: 'QUOTA_EXCEEDED',
           error:
-            'Günlük ücretsiz Gemini seslendirme kotası doldu. Sınırsız Neural Ses modunu seçebilir veya Settings > Secrets panelinden faturalandırması açık bir GEMINI_API_KEY tanımlayabilirsiniz.',
+            'Kota yok: Günlük Gemini seslendirme kotan doldu. Kotasız bir ses kullanmak istersen ses listesinden kendin seçebilirsin.',
           quota: getTtsQuotaSnapshot(),
         });
         return;
@@ -2171,7 +2449,7 @@ async function startServer() {
         rawPieces: pieces,
         query: rawQuery,
         category,
-        limit: 12,
+        limit: 14,
       });
 
       res.json({
@@ -2186,6 +2464,69 @@ async function startServer() {
       });
     }
   });
+
+  /**
+   * Cuts a library track down to a short clip so the browser never has to load
+   * and decode the whole 3–4 minute song. "peak" starts at the detected
+   * climax/drop, "start" at the beginning. Returns null if ffmpeg is unavailable.
+   */
+  async function buildMusicClip(
+    fullPath: string,
+    cacheHash: string,
+    mode: 'peak' | 'start',
+  ): Promise<{clipPath: string; offsetSec: number} | null> {
+    const clipPath = path.join(
+      MUSIC_CACHE_DIR,
+      `${cacheHash}-${mode}-${MUSIC_CLIP_DURATION_SEC}s.mp3`,
+    );
+    const metaPath = `${clipPath}.json`;
+    try {
+      if (fs.existsSync(clipPath) && fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as {
+          offsetSec?: number;
+        };
+        return {clipPath, offsetSec: Number(meta.offsetSec) || 0};
+      }
+
+      const ffmpegBin = resolveFfmpegBinary();
+      let offsetSec = 0;
+      if (mode === 'peak') {
+        // Low-rate mono PCM is plenty for finding the loudest sustained section
+        const analysisRate = 8000;
+        const {stdout} = await execFileAsync(
+          ffmpegBin,
+          ['-v', 'error', '-i', fullPath, '-ac', '1', '-ar', String(analysisRate), '-f', 'f32le', 'pipe:1'],
+          {encoding: 'buffer', maxBuffer: 128 * 1024 * 1024},
+        );
+        const pcm = stdout as unknown as Buffer;
+        const samples = new Float32Array(
+          pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.length - (pcm.length % 4)),
+        );
+        const durationSec = samples.length / analysisRate;
+        offsetSec = detectPeakStartOffsetFromSamples(samples, analysisRate, durationSec);
+        // Keep a full clip's worth of music after the start point
+        offsetSec = Math.max(
+          0,
+          Math.min(offsetSec, durationSec - MUSIC_CLIP_DURATION_SEC),
+        );
+      }
+
+      await execFileAsync(ffmpegBin, [
+        '-v', 'error', '-y',
+        '-ss', offsetSec.toFixed(2),
+        '-t', String(MUSIC_CLIP_DURATION_SEC),
+        '-i', fullPath,
+        '-map', '0:a:0',
+        '-c:a', 'copy',
+        clipPath,
+      ]);
+      fs.writeFileSync(metaPath, JSON.stringify({offsetSec}), 'utf-8');
+      return {clipPath, offsetSec};
+    } catch (error) {
+      console.warn('Music clip failed, serving full track:', getErrorMessage(error).slice(0, 200));
+      return null;
+    }
+  }
 
   app.get('/api/audio-proxy', async (req, res) => {
     try {
@@ -2203,7 +2544,24 @@ async function startServer() {
 
       const cacheHash = crypto.createHash('sha256').update(file).digest('hex');
       const cachePath = path.join(MUSIC_CACHE_DIR, `${cacheHash}.mp3`);
+      const clipMode =
+        req.query.clip === 'peak' || req.query.clip === 'start'
+          ? (req.query.clip as 'peak' | 'start')
+          : null;
+      const sendClipIfPossible = async (): Promise<boolean> => {
+        if (!clipMode || !fs.existsSync(cachePath)) return false;
+        const clip = await buildMusicClip(cachePath, cacheHash, clipMode);
+        if (!clip) return false;
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Peak-Offset-Sec', String(clip.offsetSec));
+        res.setHeader('Access-Control-Expose-Headers', 'X-Peak-Offset-Sec');
+        res.send(fs.readFileSync(clip.clipPath));
+        return true;
+      };
       if (fs.existsSync(cachePath)) {
+        if (await sendClipIfPossible()) return;
         const cachedBytes = fs.readFileSync(cachePath);
         res.setHeader('Content-Type', 'audio/mpeg');
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -2240,6 +2598,7 @@ async function startServer() {
       } catch {
         // ignore tmp cache write failure
       }
+      if (await sendClipIfPossible()) return;
 
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('X-Content-Type-Options', 'nosniff');

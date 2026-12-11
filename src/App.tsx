@@ -204,15 +204,15 @@ const DEFAULT_KINTSUGI_HOOKS: Record<HookStyle, TopicHookVariant> = {
   },
   philosopher_quote: {
     caption:
-      'Rumi’nin dediği gibi, yara ışığın içeri sızdığı yerdir; oysa bize hep kırılmamamız gerektiği öğretildi.',
+      'Rumi der ki: Yara, ışığın içeri sızdığı yerdir.',
     voiceover:
-      'Rumi’nin dediği gibi, yara ışığın içeri sızdığı yerdir; oysa bize hep kırılmamamız gerektiği öğretildi.',
+      'Rumi der ki: Yara, ışığın içeri sızdığı yerdir.',
   },
   confrontation: {
     caption:
-      'Hiç yara almamış gibi davranmak seni her gün biraz daha tüketiyor; çünkü bize hep kırılmamamız gerektiği öğretildi.',
+      'Hiç kırılmamış gibi davranmak seni her gün tüketiyor.',
     voiceover:
-      'Hiç yara almamış gibi davranmak seni her gün biraz daha tüketiyor; çünkü bize hep kırılmamamız gerektiği öğretildi.',
+      'Hiç kırılmamış gibi davranmak seni her gün tüketiyor.',
   },
 };
 
@@ -662,7 +662,7 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
       'Bize hep sağlam kalmamız, hiç yara almamamız, kusursuz görünmemiz gerektiği öğretildi.',
     carouselHeadline: 'Kusursuzluk Bir Zırhtı',
     carouselSummary:
-      'Yıllarca tek bir çizik almadan yürümeye çalıştık. Oysa hiç yara almamak güçlü olmak değil; hayata henüz gerçekten dokunmamış olmaktı.',
+      'Hiç yara almamak güç değil; hayata henüz dokunmamış olmaktır.',
     motionNote:
       'Çok yavaş dikey zoom-in (%100 → %104), kâse içinde hafif nefes alan kehribar parıltısı.',
     moodColor: 'Açık Kâğıt & Mat Altın',
@@ -685,7 +685,7 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
       'Ama hayat bir gün mutlaka gelir ve en çok değer verdiğin şeyi elinden düşürür.',
     carouselHeadline: 'Kırılma Anı',
     carouselSummary:
-      'İnsanı en çok şaşırtan şey düşmek değil, tam da en sağlam sandığı yerden dağılmaktır. Sessizlik bazen o an başlar.',
+      'İnsanı sarsan düşmek değil, en sağlam sandığı yerden dağılmaktır.',
     motionNote:
       '2 saniyelik sessizlik ardından yumuşak geçiş; çöp adamda hafif omuz düşüşü efekti.',
     moodColor: 'Kâğıt Dokusu & Kırık Tozu',
@@ -708,7 +708,7 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
       'Çoğumuz parçaları kimse fark etmesin diye gizlice yapıştırmaya, hiçbir şey olmamış gibi davranmaya çalışırız.',
     carouselHeadline: 'Saklanan Çatlaklar',
     carouselSummary:
-      'Kimse görmesin diye üstünü örttüğümüz her yara, karanlıkta daha ağır büyür. Gizlenen acı geçmez; yalnızca içerde yankılanır.',
+      'Gizlenen acı geçmez; sadece karanlıkta daha ağır büyür.',
     motionNote:
       'Karanlık mürekkep gölgeleri etrafta hafifçe titrer (2 fps el çizimi hissi).',
     moodColor: 'Kömür Mürekkebi & Soluk Altın',
@@ -731,7 +731,7 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
       'Japon felsefesinde Kintsugi, kırılan bir nesneyi altın tozlu reçineyle onarmak demektir. Çatlağı saklamaz; onu görünür kılar.',
     carouselHeadline: 'Altınla Mühürlenen İz',
     carouselSummary:
-      'Kintsugi kırığı yok saymaz; ona altınla dokunarak bir hafıza kazandırır. Çünkü onarılan şey, eskisinden daha sahici bir anlam taşır.',
+      'Kintsugi çatlağı saklamaz; ona altınla bir hafıza kazandırır.',
     motionNote:
       'Fırça ucu ve altın çizgiler soldan sağa yavaşça belirginleşir, sıcak ışık artar.',
     moodColor: 'Sıcak Kâğıt & Mat Eskitilmiş Altın',
@@ -754,7 +754,7 @@ const DEFAULT_KINTSUGI_SCENES: StoryScene[] = [
       'Çünkü bir şeyi değerli kılan, hiç kırılmamış olması değil; kırıldığı yerden yeniden nasıl birleştiğidir.',
     carouselHeadline: 'İzlerin Sessiz İmzası',
     carouselSummary:
-      'Seni unutulmaz kılan hiç dağılmamış olman değil; parçalarını toplarken gözlerinde kalan o sakin ışıktır.',
+      'Seni unutulmaz kılan hiç dağılmaman değil; parçalarını nasıl topladığındır.',
     motionNote:
       'Altın damarlı kâse çevresinde yumuşak hale, 1.5 sn sessiz kapanış.',
     moodColor: 'Parlak Mat Altın Halesi',
@@ -1214,6 +1214,7 @@ export default function App() {
     textContent?: string;
   } | null>(null);
   const [isGeneratingScriptOnly, setIsGeneratingScriptOnly] = useState(false);
+  const [isPunchingUpScript, setIsPunchingUpScript] = useState(false);
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [scriptPreparedFlag, setScriptPreparedFlag] = useState(false);
 
@@ -2979,10 +2980,10 @@ export default function App() {
         const effectiveVoiceover = syncedLine;
 
         const estimatedDur = Math.max(
-          6,
+          5,
           Math.min(
-            11,
-            Math.round(effectiveVoiceover.split(/\s+/).length * 0.45) + 2,
+            10,
+            Math.round(effectiveVoiceover.split(/\s+/).length * 0.43) + 1,
           ),
         );
         const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
@@ -3070,6 +3071,97 @@ export default function App() {
       return null;
     } finally {
       setIsGeneratingScriptOnly(false);
+    }
+  };
+
+  const handlePunchUpScript = async () => {
+    if (!scenes.some((sc) => (sc.voiceover || sc.caption).trim())) return;
+    setIsPunchingUpScript(true);
+    setScriptError(null);
+    try {
+      const res = await fetch('/api/punch-up-script', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          videoTitle: videoTitle || topicInput,
+          subtitle: videoSubtitle,
+          tone: `${selectedPreset.label} (${selectedPreset.toneTag})`,
+          languageMode,
+          scenes: scenes.map((s) => ({
+            id: s.id,
+            title: s.title,
+            caption: s.caption,
+            voiceover: s.voiceover,
+            carouselHeadline: s.carouselHeadline,
+            carouselSummary: s.carouselSummary,
+          })),
+        }),
+      });
+      const data = await parseApiJsonResponse<{
+        error?: string;
+        subtitle?: string;
+        socialCopy?: AiSocialCopyPayload;
+        scenes?: Array<{
+          id: number;
+          title?: string;
+          caption?: string;
+          captionSecondary?: string;
+          voiceover?: string;
+          carouselHeadline?: string;
+          carouselSummary?: string;
+        }>;
+      }>(res, 'Metinler kısaltılamadı.');
+
+      if (!res.ok || !Array.isArray(data.scenes) || data.scenes.length === 0) {
+        throw new Error(data.error || 'Metinler kısaltılamadı.');
+      }
+
+      const incomingScenes = data.scenes;
+      let elapsedSec = 0;
+      setScenes((prev) =>
+        prev.map((sc, idx) => {
+          const updated = incomingScenes[idx];
+          if (!updated) return sc;
+          const synced = (updated.voiceover || updated.caption || sc.voiceover || sc.caption).trim();
+          const estimatedDur = Math.max(
+            5,
+            Math.min(10, Math.round(synced.split(/\s+/).length * 0.43) + 1),
+          );
+          const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          elapsedSec += estimatedDur;
+          const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          return {
+            ...sc,
+            title: updated.title?.trim() || sc.title,
+            caption: synced,
+            captionSecondary:
+              languageMode === 'bilingual'
+                ? updated.captionSecondary?.trim() || sc.captionSecondary
+                : undefined,
+            voiceover: synced,
+            carouselHeadline: updated.carouselHeadline?.trim() || sc.carouselHeadline,
+            carouselSummary: updated.carouselSummary?.trim() || sc.carouselSummary,
+            durationSec: estimatedDur,
+            timecode: `${startStr} – ${endStr}`,
+          };
+        }),
+      );
+
+      if (typeof data.subtitle === 'string' && data.subtitle.trim()) {
+        setVideoSubtitle(data.subtitle.trim());
+      }
+      if (data.socialCopy && typeof data.socialCopy === 'object') {
+        setAiSocialCopy(data.socialCopy);
+        setCustomReelsCaption('');
+        setCustomCarouselCaption('');
+      }
+      clearPendingSceneEditTimers();
+      setSceneAudios({});
+      setVoicedSceneTexts({});
+    } catch (error) {
+      setScriptError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsPunchingUpScript(false);
     }
   };
 
@@ -5983,23 +6075,44 @@ export default function App() {
                               : 'Konuyu yazıp "Senaryo Taslağını Oluştur"a bas ya da sahneleri aşağıya kendin yaz.'}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          disabled={isGeneratingScriptOnly}
-                          onClick={() => void prepareScriptFromPage1(false)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 text-amber-800 ${
-                              isGeneratingScriptOnly ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span>
-                            {isGeneratingScriptOnly
-                              ? 'Senaryo Hazırlanıyor...'
-                              : 'Senaryo Taslağını Oluştur'}
-                          </span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isGeneratingScriptOnly || isPunchingUpScript}
+                            onClick={() => void prepareScriptFromPage1(false)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 text-amber-800 ${
+                                isGeneratingScriptOnly ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>
+                              {isGeneratingScriptOnly
+                                ? 'Senaryo Hazırlanıyor...'
+                                : 'Senaryo Taslağını Oluştur'}
+                            </span>
+                          </button>
+                          {scenes.some((sc) => (sc.voiceover || sc.caption).trim()) && (
+                            <button
+                              type="button"
+                              disabled={isPunchingUpScript || isGeneratingScriptOnly}
+                              onClick={() => void handlePunchUpScript()}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Sparkles
+                                className={`h-3.5 w-3.5 text-amber-800 ${
+                                  isPunchingUpScript ? 'animate-pulse' : ''
+                                }`}
+                              />
+                              <span>
+                                {isPunchingUpScript
+                                  ? 'Vurucu Yapılıyor...'
+                                  : 'Metni Vurucu Yap'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                         {(scriptSourceMode === 'write' ||
                           (scriptSourceMode === 'file' &&
                             Boolean(attachedScriptFile?.textContent))) && (
@@ -6201,7 +6314,32 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            disabled={isGeneratingScriptOnly || isGeneratingHooks}
+                            disabled={
+                              isPunchingUpScript ||
+                              isGeneratingScriptOnly ||
+                              isGeneratingHooks
+                            }
+                            onClick={() => void handlePunchUpScript()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Sparkles
+                              className={`h-3 w-3 text-amber-800 ${
+                                isPunchingUpScript ? 'animate-pulse' : ''
+                              }`}
+                            />
+                            <span>
+                              {isPunchingUpScript
+                                ? 'Vurucu Yapılıyor...'
+                                : 'Metni Vurucu Yap'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              isGeneratingScriptOnly ||
+                              isGeneratingHooks ||
+                              isPunchingUpScript
+                            }
                             onClick={() => void prepareScriptFromPage1(false)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-500 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                           >
@@ -6210,9 +6348,9 @@ export default function App() {
                         </div>
                       </div>
 
-                      {hooksError && (
+                      {(hooksError || scriptError) && (
                         <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-800">
-                          {hooksError}
+                          {hooksError || scriptError}
                         </div>
                       )}
 
@@ -7669,6 +7807,27 @@ export default function App() {
               </span>
               <button
                 type="button"
+                disabled={
+                  isPunchingUpScript ||
+                  isGeneratingScriptOnly ||
+                  !scenes.some((sc) => (sc.voiceover || sc.caption).trim())
+                }
+                onClick={() => void handlePunchUpScript()}
+                className="inline-flex items-center gap-2 rounded-lg border border-amber-700/40 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Sparkles
+                  className={`h-3.5 w-3.5 text-amber-800 ${
+                    isPunchingUpScript ? 'animate-pulse' : ''
+                  }`}
+                />
+                <span>
+                  {isPunchingUpScript
+                    ? 'Metin Vurucu Yapılıyor...'
+                    : 'Metni Vurucu Yap'}
+                </span>
+              </button>
+              <button
+                type="button"
                 disabled={isDownloadingBatch || scenes.length === 0}
                 onClick={() => void handleDownloadAllSceneImagesZip()}
                 className="inline-flex items-center gap-2 rounded-lg border border-[#221F1C]/20 bg-white px-4 py-2 text-xs font-medium text-[#221F1C] hover:border-[#B8893A] hover:bg-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -7709,6 +7868,11 @@ export default function App() {
           {batchDownloadNote && (
             <div className="mt-4 rounded-xl border border-[#B8893A]/40 bg-[#B8893A]/10 px-4 py-2.5 text-xs font-medium text-[#221F1C]">
               {batchDownloadNote}
+            </div>
+          )}
+          {scriptError && (
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">
+              {scriptError}
             </div>
           )}
 

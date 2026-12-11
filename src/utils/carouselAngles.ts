@@ -24,35 +24,35 @@ export const CAROUSEL_ANGLES: CarouselAngle[] = [
     label: 'Derinlemesine',
     description: "Reels'te hissettirdiğini açıklar: bu duygu neden oluşur, arkasında ne var?",
     instruction:
-      'AÇI: DERİNLEMESİNE AÇIKLAMA. Reels bu konuyu hissettirdi; post ise NEDENİNİ anlatsın. Her slayt konunun bir katmanını açsın (kökeni, zihnin bunu neden yaptığı, gündelik hayattaki görünümü, gözden kaçan gerçek, varılan kavrayış). Psikoloji veya felsefe bilgisini sade, anlaşılır dille ver; uydurma araştırma, istatistik veya isim verme.',
+      'AÇI: DERİNLEMESİNE AÇIKLAMA. Reels hissettirdi; post NEDENİNİ en yalın hâliyle açsın. Her slayt tek bir katmanı vursun (kökeni, zihnin tuzağı, gündelik izi, gizli gerçek, net kavrayış). Uzun açıklama yok; her cümle kısa, keskin ve sahici olsun. Uydurma istatistik veya isim verme.',
   },
   {
     id: 'list',
     label: 'Madde Madde',
     description: '"Bu hissin 5 işareti / 5 nedeni" gibi numaralı, kaydedilecek bir liste.',
     instruction:
-      'AÇI: NUMARALI LİSTE. Kapak "X\'in 5 işareti" / "X\'in 5 nedeni" / "X hakkında 5 gerçek" kalıbında olsun (konuya en uygun olanı seç). Her slayt listenin bir maddesi olsun: carouselHeadline maddenin kısa adı (numara YAZMA, numara otomatik eklenir), carouselSummary o maddenin 1-2 cümlelik açıklaması. Maddeler birbirini tekrar etmesin.',
+      'AÇI: NUMARALI LİSTE. Kapak "X\'in 5 İşareti" / "X\'in 5 Nedeni" / "X Hakkında 5 Gerçek" kalıbında kısa ve çarpıcı olsun. Her slaytta carouselHeadline 2–4 kelimelik net madde adı (numara YAZMA), carouselSummary ise o maddeyi tek nefeste vuran 8–14 kelimelik keskin bir cümle olsun.',
   },
   {
     id: 'philosopher',
     label: 'Filozof Dersleri',
     description: 'Her slaytta konuya bir düşünürün bakışı (Seneca, Camus, Jung…).',
     instruction:
-      'AÇI: FİLOZOF / DÜŞÜNÜR DERSLERİ. Her slayt konuya farklı bir düşünürün bakışını anlatsın (Seneca, Marcus Aurelius, Epiktetos, Camus, Nietzsche, Schopenhauer, Jung, Kierkegaard, Rumi, Lao Tzu vb. içinden konuya gerçekten uyanlar). carouselHeadline düşünürün adı ve kısa bir başlık olsun (örn. "Seneca: Ödünç Zaman"). carouselSummary o düşünürün fikrini kendi cümlelerinle anlatsın; emin olmadığın birebir alıntıyı tırnak içinde verme.',
+      'AÇI: FİLOZOF / DÜŞÜNÜR DERSLERİ. Her slayt konuya farklı bir düşünürün bakışını tek darbede versin (Seneca, Marcus Aurelius, Epiktetos, Camus, Nietzsche, Schopenhauer, Jung, Kierkegaard, Rumi, Lao Tzu içinden konuya uyanlar). carouselHeadline düşünür + 2 kelimelik öz (örn. "Seneca: Ödünç Zaman"), carouselSummary 8–15 kelimelik vurucu öz. Emin olmadığın alıntıyı tırnak içine alma.',
   },
   {
     id: 'questions',
     label: 'Kendine Sor',
     description: 'Okuyanı durup düşündüren sorular; yorumlara cevap getirir.',
     instruction:
-      'AÇI: KENDİNE SOR. Her slayt okuyanın kendine sorması gereken bir soru olsun: carouselHeadline sorunun kendisi (kısa, soru işaretiyle), carouselSummary bu sorunun neden önemli olduğunu anlatan 1-2 yumuşak cümle. Sorular yüzeyden derine doğru ilerlesin.',
+      'AÇI: KENDİNE SOR. Her slayt okuyanı bir anlığına susturan kısa bir soru olsun: carouselHeadline 2–5 kelimelik doğrudan soru (soru işaretiyle), carouselSummary bu sorunun kalbe değen 8–14 kelimelik tek cümlelik yankısı. Sorular yüzeyden derine insin.',
   },
   {
     id: 'practice',
     label: 'Küçük Adımlar',
     description: 'Bu konuda bugün yapılabilecek 5 küçük, gerçekçi adım.',
     instruction:
-      'AÇI: KÜÇÜK ADIMLAR. Her slayt bu konuda bugün denenebilecek küçük, gerçekçi, nazik bir adım olsun (terapi veya tıbbi tavsiye verme, iddialı vaatte bulunma). carouselHeadline adımın kısa adı, carouselSummary nasıl ve neden yapılacağı.',
+      'AÇI: KÜÇÜK ADIMLAR. Her slayt bugün uygulanabilecek sade, gerçekçi tek bir adım olsun (terapi veya tıbbi tavsiye verme). carouselHeadline 2–4 kelimelik eylem adı, carouselSummary ise neden işe yaradığını 8–14 kelimede netçe anlatan vurucu tek cümle olsun.',
   },
 ];
 

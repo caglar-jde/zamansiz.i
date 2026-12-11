@@ -63,39 +63,39 @@ export function deriveCarouselReflectionQuestion(options: {
 
   if (languageMode === 'en') {
     if (lower.includes('kintsugi')) {
-      return 'Which scar are you still hiding that might actually be your deepest strength?';
+      return 'Which scar are you still hiding?';
     }
     if (category === 'iliskiler') {
-      return 'Who in your life deserves a quieter, more honest presence from you today?';
+      return 'Who deserves your quieter, truer self today?';
     }
     if (category === 'psikoloji') {
-      return 'Which quiet habit has been shaping your days without you noticing?';
+      return 'Which quiet habit is draining you right now?';
     }
     if (category === 'filozof') {
-      return 'If you paused for five quiet minutes today, what truth would surface first?';
+      return 'What truth surfaces when the noise stops?';
     }
-    return 'Which single sentence from this reflection feels most true for you right now?';
+    return 'Which line stayed with you the longest?';
   }
 
   if (lower.includes('kintsugi')) {
-    return 'Bugün hâlâ saklamaya çalıştığın hangi yara, aslında seni dönüştüren en değerli izin?';
+    return 'Hâlâ sakladığın hangi yara, aslında en derin izin?';
   }
   if (lower.includes('yorgun') || lower.includes('tüken') || lower.includes('dinlen')) {
-    return 'Sadece bedenini değil, zihnini gerçekten dinlendirmek için bugün neyi bırakabilirsin?';
+    return 'Zihnini gerçekten dinlendirmek için bugün neyi bırakabilirsin?';
   }
   if (lower.includes('yalnız') || lower.includes('sessiz')) {
-    return 'Gürültüyü bir anlığına kıstığında, kendi içinden ilk duyduğun cümle ne oluyor?';
+    return 'Gürültü sustuğunda içinden ilk hangi cümle yükseliyor?';
   }
   if (category === 'iliskiler') {
-    return 'Hayatında kelimelerden çok sessizce anlaşılmayı beklediğin an hangisi?';
+    return 'En çok kimden sessizce anlaşılmayı bekledin?';
   }
   if (category === 'psikoloji') {
-    return 'Farkında olmadan seni en çok yoran o sessiz alışkanlık bugün hangisi?';
+    return 'Seni fark etmeden yoran o sessiz alışkanlık ne?';
   }
   if (category === 'filozof') {
-    return 'Bu düşünceyi bugünkü hayatına tek bir küçük adımla taşısan, nereden başlardın?';
+    return 'Bugün bu düşünceden tek bir cümle seçsen, hangisi olurdu?';
   }
-  return 'Bu satırlardan bugün sana en çok dokunan ve aklında kalan cümle hangisi oldu?';
+  return 'Bu satırlardan bugün içinde en çok hangisi kaldı?';
 }
 
 function seededRand(seed: number) {

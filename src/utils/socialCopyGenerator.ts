@@ -225,16 +225,16 @@ export function deriveConciseCoverSubtitle(options: {
   }
 
   if (languageMode === 'en') {
-    if (category === 'filozof') return 'Five quiet reflections from timeless wisdom.';
-    if (category === 'psikoloji') return 'Five honest notes for a quieter, clearer mind.';
-    if (category === 'iliskiler') return 'Five tender truths about the bonds we carry.';
-    return 'Five quiet notes to keep and return to.';
+    if (category === 'filozof') return 'Five sharp notes from timeless minds.';
+    if (category === 'psikoloji') return 'Five quiet truths for a clearer mind.';
+    if (category === 'iliskiler') return 'Five honest notes on distance and love.';
+    return 'Five quiet lines worth keeping.';
   }
 
-  if (category === 'filozof') return 'Zamansız bilgelikten kalbe dokunan 5 duru not.';
-  if (category === 'psikoloji') return 'Zihninin gürültüsünü dindirecek 5 sakin farkındalık.';
-  if (category === 'iliskiler') return 'İnsan bağlarına ve mesafelere dair 5 sahici not.';
-  return 'Sakin bir anında dönüp bakacağın 5 derin not.';
+  if (category === 'filozof') return 'Zamansız bilgelikten 5 duru not.';
+  if (category === 'psikoloji') return 'Zihnini susturan 5 yalın farkındalık.';
+  if (category === 'iliskiler') return 'Bağlara ve mesafeye dair 5 çıplak not.';
+  return 'Durup dönüp bakacağın 5 kısa not.';
 }
 
 const TURKISH_STOP_WORDS = new Set([
@@ -882,13 +882,13 @@ export function generateSocialCopy(options: {
         subtitle?.trim() ||
           conciseHighlights[0]?.summary ||
           firstScene?.caption ||
-          'A quiet reminder worth returning to.',
+          'A quiet truth worth sitting with.',
         lastScene
           ? deriveConciseCarouselCardCopy(lastScene, scenes.length - 1, languageMode).summary
           : '',
         '',
         reflectionQuestion,
-        'Save this reel for a quiet moment & share it with someone who needs to hear it today. — @zamansiz.i',
+        'Save for a quiet night. — @zamansiz.i',
       ]
         .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
         .join('\n')
@@ -898,13 +898,13 @@ export function generateSocialCopy(options: {
         subtitle?.trim() ||
           conciseHighlights[0]?.summary ||
           firstScene?.caption ||
-          'Durup üzerine düşünmeye değer kısa bir hatırlatma.',
+          'Durup üzerine susmaya değer kısa bir not.',
         lastScene
           ? deriveConciseCarouselCardCopy(lastScene, scenes.length - 1, languageMode).summary
           : '',
         '',
         reflectionQuestion,
-        'Sakin bir anında tekrar izlemek için kaydet, bugün duymaya ihtiyacı olan biriyle paylaş. — @zamansiz.i',
+        'Sakin bir gece için kaydet. — @zamansiz.i',
       ]
         .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
         .join('\n');
@@ -916,22 +916,22 @@ export function generateSocialCopy(options: {
 
   const fallbackCarouselCaption = isEn
     ? [
-        `${videoTitle} — 5 concise notes to swipe through.`,
+        `${videoTitle} — 5 sharp notes.`,
         '',
         bulletLines,
         '',
         reflectionQuestion,
-        'Swipe to the last slide, save the card that speaks to you, and share your thought in the comments. — @zamansiz.i',
+        'Save the slide that hit closest. — @zamansiz.i',
       ]
         .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
         .join('\n')
     : [
-        `${videoTitle} — Kaydırarak okuyacağın 5 özlü not.`,
+        `${videoTitle} — 5 kısa not.`,
         '',
         bulletLines,
         '',
         reflectionQuestion,
-        'Sona kadar kaydır, sana en çok dokunan kartı kaydet ve cevabını yorumda bırak. — @zamansiz.i',
+        'En çok dokunan kartı kaydet, cevabını bırak. — @zamansiz.i',
       ]
         .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
         .join('\n');

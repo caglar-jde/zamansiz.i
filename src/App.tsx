@@ -1214,7 +1214,6 @@ export default function App() {
     textContent?: string;
   } | null>(null);
   const [isGeneratingScriptOnly, setIsGeneratingScriptOnly] = useState(false);
-  const [isPunchingUpScript, setIsPunchingUpScript] = useState(false);
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [scriptPreparedFlag, setScriptPreparedFlag] = useState(false);
 
@@ -2979,12 +2978,10 @@ export default function App() {
           (item.captionSecondary?.trim() || undefined);
         const effectiveVoiceover = syncedLine;
 
+        const wordCount = effectiveVoiceover.split(/\s+/).filter(Boolean).length;
         const estimatedDur = Math.max(
           5,
-          Math.min(
-            10,
-            Math.round(effectiveVoiceover.split(/\s+/).length * 0.43) + 1,
-          ),
+          Math.min(12, Math.round(wordCount * 0.5)),
         );
         const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
         elapsedSec += estimatedDur;
@@ -3071,97 +3068,6 @@ export default function App() {
       return null;
     } finally {
       setIsGeneratingScriptOnly(false);
-    }
-  };
-
-  const handlePunchUpScript = async () => {
-    if (!scenes.some((sc) => (sc.voiceover || sc.caption).trim())) return;
-    setIsPunchingUpScript(true);
-    setScriptError(null);
-    try {
-      const res = await fetch('/api/punch-up-script', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          videoTitle: videoTitle || topicInput,
-          subtitle: videoSubtitle,
-          tone: `${selectedPreset.label} (${selectedPreset.toneTag})`,
-          languageMode,
-          scenes: scenes.map((s) => ({
-            id: s.id,
-            title: s.title,
-            caption: s.caption,
-            voiceover: s.voiceover,
-            carouselHeadline: s.carouselHeadline,
-            carouselSummary: s.carouselSummary,
-          })),
-        }),
-      });
-      const data = await parseApiJsonResponse<{
-        error?: string;
-        subtitle?: string;
-        socialCopy?: AiSocialCopyPayload;
-        scenes?: Array<{
-          id: number;
-          title?: string;
-          caption?: string;
-          captionSecondary?: string;
-          voiceover?: string;
-          carouselHeadline?: string;
-          carouselSummary?: string;
-        }>;
-      }>(res, 'Metinler kısaltılamadı.');
-
-      if (!res.ok || !Array.isArray(data.scenes) || data.scenes.length === 0) {
-        throw new Error(data.error || 'Metinler kısaltılamadı.');
-      }
-
-      const incomingScenes = data.scenes;
-      let elapsedSec = 0;
-      setScenes((prev) =>
-        prev.map((sc, idx) => {
-          const updated = incomingScenes[idx];
-          if (!updated) return sc;
-          const synced = (updated.voiceover || updated.caption || sc.voiceover || sc.caption).trim();
-          const estimatedDur = Math.max(
-            5,
-            Math.min(10, Math.round(synced.split(/\s+/).length * 0.43) + 1),
-          );
-          const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
-          elapsedSec += estimatedDur;
-          const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
-          return {
-            ...sc,
-            title: updated.title?.trim() || sc.title,
-            caption: synced,
-            captionSecondary:
-              languageMode === 'bilingual'
-                ? updated.captionSecondary?.trim() || sc.captionSecondary
-                : undefined,
-            voiceover: synced,
-            carouselHeadline: updated.carouselHeadline?.trim() || sc.carouselHeadline,
-            carouselSummary: updated.carouselSummary?.trim() || sc.carouselSummary,
-            durationSec: estimatedDur,
-            timecode: `${startStr} – ${endStr}`,
-          };
-        }),
-      );
-
-      if (typeof data.subtitle === 'string' && data.subtitle.trim()) {
-        setVideoSubtitle(data.subtitle.trim());
-      }
-      if (data.socialCopy && typeof data.socialCopy === 'object') {
-        setAiSocialCopy(data.socialCopy);
-        setCustomReelsCaption('');
-        setCustomCarouselCaption('');
-      }
-      clearPendingSceneEditTimers();
-      setSceneAudios({});
-      setVoicedSceneTexts({});
-    } catch (error) {
-      setScriptError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setIsPunchingUpScript(false);
     }
   };
 
@@ -4960,16 +4866,37 @@ export default function App() {
     field: 'caption' | 'captionSecondary' | 'voiceover',
     value: string,
   ) => {
-    setScenes((prev) =>
-      prev.map((s) => {
-        if (s.id !== sceneId) return s;
+    setScenes((prev) => {
+      let elapsedSec = 0;
+      return prev.map((s) => {
+        const nextScene =
+          s.id !== sceneId
+            ? s
+            : field === 'captionSecondary'
+              ? {...s, captionSecondary: value}
+              : {...s, caption: value, voiceover: value};
+
         if (field === 'captionSecondary') {
-          return {...s, captionSecondary: value};
+          return nextScene;
         }
-        // Keep on-screen text and narrator voiceover strictly identical
-        return {...s, caption: value, voiceover: value};
-      }),
-    );
+        const words = (nextScene.voiceover || nextScene.caption)
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean).length;
+        const dur =
+          words > 0
+            ? Math.max(5, Math.min(12, Math.round(words * 0.5)))
+            : nextScene.durationSec;
+        const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+        elapsedSec += dur;
+        const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+        return {
+          ...nextScene,
+          durationSec: dur,
+          timecode: `${startStr} – ${endStr}`,
+        };
+      });
+    });
 
     if (field === 'voiceover' || field === 'caption') {
       if (sceneEditTimersRef.current[sceneId]) {
@@ -6075,44 +6002,23 @@ export default function App() {
                               : 'Konuyu yazıp "Senaryo Taslağını Oluştur"a bas ya da sahneleri aşağıya kendin yaz.'}
                           </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={isGeneratingScriptOnly || isPunchingUpScript}
-                            onClick={() => void prepareScriptFromPage1(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <RefreshCw
-                              className={`h-3.5 w-3.5 text-amber-800 ${
-                                isGeneratingScriptOnly ? 'animate-spin' : ''
-                              }`}
-                            />
-                            <span>
-                              {isGeneratingScriptOnly
-                                ? 'Senaryo Hazırlanıyor...'
-                                : 'Senaryo Taslağını Oluştur'}
-                            </span>
-                          </button>
-                          {scenes.some((sc) => (sc.voiceover || sc.caption).trim()) && (
-                            <button
-                              type="button"
-                              disabled={isPunchingUpScript || isGeneratingScriptOnly}
-                              onClick={() => void handlePunchUpScript()}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              <Sparkles
-                                className={`h-3.5 w-3.5 text-amber-800 ${
-                                  isPunchingUpScript ? 'animate-pulse' : ''
-                                }`}
-                              />
-                              <span>
-                                {isPunchingUpScript
-                                  ? 'Vurucu Yapılıyor...'
-                                  : 'Metni Vurucu Yap'}
-                              </span>
-                            </button>
-                          )}
-                        </div>
+                        <button
+                          type="button"
+                          disabled={isGeneratingScriptOnly}
+                          onClick={() => void prepareScriptFromPage1(false)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 text-amber-800 ${
+                              isGeneratingScriptOnly ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>
+                            {isGeneratingScriptOnly
+                              ? 'Senaryo Hazırlanıyor...'
+                              : 'Senaryo Taslağını Oluştur'}
+                          </span>
+                        </button>
                         {(scriptSourceMode === 'write' ||
                           (scriptSourceMode === 'file' &&
                             Boolean(attachedScriptFile?.textContent))) && (
@@ -6314,32 +6220,7 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            disabled={
-                              isPunchingUpScript ||
-                              isGeneratingScriptOnly ||
-                              isGeneratingHooks
-                            }
-                            onClick={() => void handlePunchUpScript()}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <Sparkles
-                              className={`h-3 w-3 text-amber-800 ${
-                                isPunchingUpScript ? 'animate-pulse' : ''
-                              }`}
-                            />
-                            <span>
-                              {isPunchingUpScript
-                                ? 'Vurucu Yapılıyor...'
-                                : 'Metni Vurucu Yap'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={
-                              isGeneratingScriptOnly ||
-                              isGeneratingHooks ||
-                              isPunchingUpScript
-                            }
+                            disabled={isGeneratingScriptOnly || isGeneratingHooks}
                             onClick={() => void prepareScriptFromPage1(false)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-500 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                           >
@@ -7805,27 +7686,6 @@ export default function App() {
               >
                 {renderQuotaLines()}
               </span>
-              <button
-                type="button"
-                disabled={
-                  isPunchingUpScript ||
-                  isGeneratingScriptOnly ||
-                  !scenes.some((sc) => (sc.voiceover || sc.caption).trim())
-                }
-                onClick={() => void handlePunchUpScript()}
-                className="inline-flex items-center gap-2 rounded-lg border border-amber-700/40 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Sparkles
-                  className={`h-3.5 w-3.5 text-amber-800 ${
-                    isPunchingUpScript ? 'animate-pulse' : ''
-                  }`}
-                />
-                <span>
-                  {isPunchingUpScript
-                    ? 'Metin Vurucu Yapılıyor...'
-                    : 'Metni Vurucu Yap'}
-                </span>
-              </button>
               <button
                 type="button"
                 disabled={isDownloadingBatch || scenes.length === 0}

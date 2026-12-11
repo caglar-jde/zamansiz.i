@@ -861,24 +861,25 @@ async function startServer() {
         hookInstruction,
         densityInstruction,
         languageInstruction,
-        'Bu içerik için tam olarak 5 sahnelik, KESKİN, ritmik, nefes alan ve toplamda yaklaşık 45–50 saniye sürecek (giriş/çıkış dahil) etkileyici bir video senaryosu üret.',
+        'Bu içerik için tam olarak 5 sahnelik, KISA, KESKİN, kelime kalabalığından arınmış ve kalbe doğrudan dokunan bir video senaryosu üret.',
         'AYRICA "hookOptions" dizisinde bu KONUYA ve SAHNE 2-5 AKIŞINA %100 BAĞLI 3 farklı Sahne-1 giriş kancası alternatifi üret (style değerleri sırasıyla: "question", "philosopher_quote", "confrontation"). Her biri Sahne 2 dış sesine doğal akmalı; alakasız genel klişe cümleler YAZMA.',
-        'ÜSLUP VE RİTİM KURALLARI (ÇOK ÖNEMLİ):',
+        'ÜSLUP VE SADE RİTİM KURALLARI (ÇOK ÖNEMLİ):',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
-        '- BİREBİR SENKRON & 45 SANİYE RİTMİ (İKİ KISA VURUŞ): Her sahnede "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Her sahne 13–18 KELİME (5 sahne toplamı ~70–85 kelime) olsun — ama asla tek bir uzun, karmaşık cümle kurma! Her sahneyi birbirini vuran 2 KISA, KESKİN, NEFESLİ CÜMLE (her biri 6–9 kelime) olarak kur; böylece kısa aforizma keskinliği korunurken video ~45 saniyelik doyurucu bir akışa ulaşır.',
+        '- BİREBİR SENKRON & KELİME KALABALIĞINDAN UZAK RİTİM: Her sahnede "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Her sahne 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle yazma, asla uzun dolambaçlı tek cümle kurma). Her kelime ağırlığını taşısın.',
         '- SIFIR DOLGU & SIFIR DERS KİTABI DİLİ: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... gerektiği öğretildi", "... demektir", "bir şeydir", "hayatında" gibi uzatan dolgu girişlerini ve ansiklopedik tanımları YASAKLA. Kavramı dışarıdan anlatma; doğrudan izleyicinin ("sen") içine konuş. Zıtlık, sessizlik ve somut imgeler kullan.',
+        '- SAHNE BAŞLIĞI ("title"): Her sahne için konuya özgü, 2–4 kelimelik edebi bir sahne başlığı yaz (ASLA "Giriş Kancası", "Kalp Kıran Fısıltı", "Kapanış" gibi teknik talimat ifadelerini başlık yapma).',
         '- KAYDIRMALI POST (CAROUSEL) KISA & VURUCU KARTLAR: Her sahnede "carouselHeadline" (2–4 kelimelik keskin, akılda kalıcı başlık) ve "carouselSummary" (8–15 kelimelik, tek nefeslik, ekran görüntüsü alıp saklanacak kadar etkileyici 1 kısa cümle veya iki minik cümle) üret. Reels metninin kopyası olmasın, kuru kişisel gelişim sloganı gibi durmasın.',
         '- PAYLAŞIM AÇIKLAMASI & HASHTAGLER ("socialCopy"): Konuyla %100 bağlantılı olarak "reelsCaption" (1 keskin açılış satırı + 1–2 çok kısa, nefes alan edebi satır + 1 kısa soru/kaydet daveti + @zamansiz.i), "carouselCaption" (kaydırmaya ve kaydetmeye davet eden kısa, vurucu ayrı açıklama + 1 kısa soru + @zamansiz.i) ve "hashtags" (TAM OLARAK 5 ADET konuyla doğrudan ilgili, popüler ve viral keşfet odaklı #hashtag — #zamansizi veya #zamansiz.i EKLEME; Türkçe karakterli ve ASCII yazımlardan hangisi daha güçlüyse onu seç, aynı kelimenin iki halini tekrarlama) üret.',
         '- hookOptions içindeki seçili style ("' +
           hookStyle +
-          '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile bağlanabilmeli. Her hookOption 11–15 kelimelik 1–2 keskin cümle olsun; ilk cümle ilk 2 saniyede akışı durdursun.',
+          '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile bağlanabilmeli. Her hookOption 10–14 kelimelik 1–2 keskin cümle olsun; ilk cümle ilk 2 saniyede akışı durdursun.',
         '- "setting" alanı her sahnenin konusuna göre değişmeli (5 sahne boyunca çeşitlilik sağla): minimal_paper, tea_room, mountain_path, arch_study, city_dusk, quiet_water, misty_forest.',
         '- "pose" alanı şu değerlerden biri olmalı: standing_holding, sitting_looking, kneeling_mending, desk_creating, walking_contemplating, looking_up_light.',
         '- "prop" alanı sahnenin sembolik objesi olarak şu değerlerden biri olmalı: bowl_whole, bowl_broken, bowl_gold, boulder_hill, lantern_light, sun_leaves, mirror_reflection, book_pages, hourglass, flower_bloom, tea_bowl, candle_flame, phone_glow, bridge_path, compass_needle, lighthouse_beam, balance_scale, key_threshold, paper_boat, mask_truth, mountain_flag, heart_thread.',
         '- "companion" alanı: sahnede iki kişi (sohbet, ilişki, çay seremonisi, empati) varsa true, tek karakter ise false olmalı.',
         '- "mood" alanı sahnenin duygusuna göre: quiet, tense, melancholic veya luminous olmalı.',
         '- DRAMATİK AKIŞ: Sahne 1 = ilk 2 saniyede durduran keskin kanca; Sahne 2 = gizli bedel ve içsel gerilim; Sahne 3 = maskeyi düşüren çıplak yüzleşme; Sahne 4 = sessiz ama sarsıcı farkındalık.',
-        '- SAHNE 5 (KALP KIRAN FISILTI VURUŞU — ÇOK ÖNEMLİ): Toplam 12–16 kelime olsun. Sıradan özet veya teselli YAZMA. İlk kısım 8–12 kelimelik 1–2 sakin, keskin kurulum cümlesi olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, çıplak ve unutulmaz bir darbe gibi bitsin.',
+        '- SAHNE 5 (FİNAL VURUŞU — ÇOK ÖNEMLİ): Toplam 10–14 kelime olsun. Sıradan özet veya teselli YAZMA. İlk kısım 6–10 kelimelik sakin ve keskin bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, çıplak ve unutulmaz bir darbe gibi bitsin.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -1003,7 +1004,7 @@ async function startServer() {
         .createHash('sha256')
         .update(
           JSON.stringify({
-            v: 8,
+            v: 10,
             topic,
             customScript,
             fileHash: fileBase64
@@ -1171,7 +1172,7 @@ async function startServer() {
         'Kurallar:',
         '- Her hookOption doğrudan Sahne 2 metnine akmalı; konuyla ilgisiz genel klişeler veya "aslında / bize hep" gibi dolgu girişler yazma.',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
-        '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 11–15 kelime (1–2 kısa, keskin cümle) olsun; ilk cümle ilk 2 saniyede akışı durdursun, gereksiz tek kelime bile içermesin.',
+        '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 10–14 kelime (1–2 kısa, keskin cümle) olsun; ilk cümle ilk 2 saniyede akışı durdursun, gereksiz tek kelime bile içermesin.',
       ].join('\n');
 
       const schemaConfig = {
@@ -1330,179 +1331,6 @@ async function startServer() {
       console.error('Generate carousel angle error:', getErrorMessage(error));
       res.status(500).json({
         error: `Post farklı açıyla yazılamadı: ${getErrorMessage(error)}`,
-      });
-    }
-  });
-
-  // Tightens and punches up an existing 5-scene script (shorter, sharper, zero filler)
-  app.post('/api/punch-up-script', async (req, res) => {
-    try {
-      const {ai} = getClients();
-      const body = (req.body ?? {}) as {
-        videoTitle?: string;
-        subtitle?: string;
-        tone?: string;
-        languageMode?: 'tr' | 'en' | 'bilingual';
-        scenes?: Array<{
-          id: number;
-          title?: string;
-          caption?: string;
-          voiceover?: string;
-          carouselHeadline?: string;
-          carouselSummary?: string;
-        }>;
-      };
-
-      const scenes = Array.isArray(body.scenes) ? body.scenes.slice(0, 8) : [];
-      const hasAnyText = scenes.some((s) => String(s.voiceover || s.caption || '').trim());
-      if (scenes.length === 0 || !hasAnyText) {
-        res.status(400).json({
-          error: 'Önce kısaltılacak bir senaryo metni olmalı.',
-        });
-        return;
-      }
-
-      const videoTitle = String(body.videoTitle ?? '').trim().slice(0, 200);
-      const subtitle = String(body.subtitle ?? '').trim().slice(0, 200);
-      const tone = String(body.tone ?? 'Melankolik ve Düşündürücü').trim();
-      const languageMode = body.languageMode ?? 'tr';
-
-      const digest = scenes
-        .map(
-          (s, idx) =>
-            `Sahne ${idx + 1} (${String(s.title ?? '').trim() || `Sahne 0${idx + 1}`}): "${String(s.voiceover || s.caption || '').trim()}"`,
-        )
-        .join('\n');
-
-      const languageInstruction =
-        languageMode === 'en'
-          ? 'Dil: Tüm metinleri kısa, vurucu ve edebi İNGİLİZCE yaz. Tüm captionSecondary alanlarını "" bırak.'
-          : languageMode === 'bilingual'
-            ? 'Dil: Tüm metinleri kısa ve vurucu TÜRKÇE yaz; AYRICA her sahnenin captionSecondary alanına kısa, vurucu İNGİLİZCE çevirisini yaz.'
-            : 'Dil: Tüm metinleri kısa, duru ve vurucu TÜRKÇE yaz. Tüm captionSecondary alanlarını "" bırak.';
-
-      const promptText = [
-        'Sen "Zamansız\'ı (@zamansiz.i)" kanalı için çalışan usta bir kısa video (Reels/Shorts) metin editörüsün.',
-        `Video Başlığı: "${videoTitle || 'Kısa Felsefe Videosu'}"`,
-        subtitle ? `Mevcut Alt Başlık: "${subtitle}"` : '',
-        `Anlatım Tonu: ${tone}`,
-        'Mevcut 5 Sahnelik Metin:',
-        digest,
-        languageInstruction,
-        'GÖREV: Yukarıdaki 5 sahnenin ana fikrini ve duygusal akışını KORUYARAK her sahneyi çok daha ETKİLEYİCİ, sarsıcı, ritmik ve ~45 saniyelik doyurucu bir video akışına uygun hâle getir.',
-        'Kurallar:',
-        TURKISH_LONG_VOWEL_PROMPT_RULE,
-        '- Her sahnede "caption" ve "voiceover" BİREBİR AYNI METİN olsun ve 13–18 KELİME uzunluğunda kalsın (5 sahne toplamı ~70–85 kelime). Asla tek bir uzun karmaşık cümle kurma; her sahneyi birbirini vuran 2 KISA, KESKİN CÜMLE (her biri 6–9 kelime) olarak yaz.',
-        '- Gereksiz bağlaçları, ders kitabı anlatımlarını ve dolgu ifadeleri ("aslında", "çünkü çoğu zaman", "bize hep", "demektir", "unutma ki") tamamen temizle. Doğrudan izleyicinin içine konuşan, zıtlık ve somut imgeler taşıyan sarsıcı cümleler kur.',
-        '- Sahne 5 (son sahne): Toplam 12–16 kelime; sakin ve keskin 1–2 kurulum cümlesi ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik, fısıldandığında nefesi kesen unutulmaz bir final vuruşuyla bitsin.',
-        '- "subtitle": 4–8 kelimelik kısa, şiirsel kapak alt başlığı.',
-        '- Her sahnede "carouselHeadline" (2–4 kelime) ve "carouselSummary" (8–15 kelime, Reels cümlesinin kopyası olmayan, tek nefeslik vurucu not) üret.',
-        '- "socialCopy": Kısa ve etkileyici "reelsCaption" (en fazla 4 kısa satır + @zamansiz.i), "carouselCaption" (en fazla 4 kısa satır + @zamansiz.i) ve konuyla ilgili tam 5 adet #hashtag (#zamansizi hariç).',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const response = await generateTextWithFallback(ai, {
-        contents: promptText,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              subtitle: {type: Type.STRING},
-              scenes: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: {type: Type.INTEGER},
-                    title: {type: Type.STRING},
-                    caption: {type: Type.STRING},
-                    captionSecondary: {type: Type.STRING},
-                    voiceover: {type: Type.STRING},
-                    carouselHeadline: {type: Type.STRING},
-                    carouselSummary: {type: Type.STRING},
-                  },
-                  required: [
-                    'id',
-                    'title',
-                    'caption',
-                    'captionSecondary',
-                    'voiceover',
-                    'carouselHeadline',
-                    'carouselSummary',
-                  ],
-                },
-              },
-              socialCopy: {
-                type: Type.OBJECT,
-                properties: {
-                  reelsCaption: {type: Type.STRING},
-                  carouselCaption: {type: Type.STRING},
-                  hashtags: {type: Type.ARRAY, items: {type: Type.STRING}},
-                },
-                required: ['reelsCaption', 'carouselCaption', 'hashtags'],
-              },
-            },
-            required: ['subtitle', 'scenes', 'socialCopy'],
-          },
-        },
-        useThinkingLow: true,
-        fallbackAttempts: 2,
-      });
-
-      const parsed = extractJsonObject((response.text ?? '').trim());
-      if (!parsed || !Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
-        res.status(500).json({
-          error: 'Metinler kısaltılamadı. Lütfen tekrar deneyin.',
-        });
-        return;
-      }
-
-      parsed.scenes = (parsed.scenes as Array<Record<string, unknown>>)
-        .slice(0, scenes.length)
-        .map((sc, idx) => {
-          const synced = String(sc.voiceover ?? sc.caption ?? '').trim();
-          return {
-            ...sc,
-            id: scenes[idx]?.id ?? idx + 1,
-            caption: synced,
-            voiceover: synced,
-          };
-        });
-
-      if (parsed.socialCopy && typeof parsed.socialCopy === 'object') {
-        const scCopy = parsed.socialCopy as Record<string, unknown>;
-        if (typeof scCopy.reelsCaption === 'string') {
-          scCopy.reelsCaption = scCopy.reelsCaption.replace(/@Zamansiz\.i/gi, '@zamansiz.i');
-        }
-        if (typeof scCopy.carouselCaption === 'string') {
-          scCopy.carouselCaption = scCopy.carouselCaption.replace(/@Zamansiz\.i/gi, '@zamansiz.i');
-        }
-        if (Array.isArray(scCopy.hashtags)) {
-          scCopy.hashtags = (scCopy.hashtags as unknown[])
-            .map((t) => String(t ?? '').trim())
-            .filter((t) => {
-              const lower = t.toLowerCase();
-              return lower && !lower.includes('zamansiz');
-            })
-            .slice(0, 5);
-        }
-      }
-
-      res.json(applyTurkishLongVowelMarksDeep(parsed));
-    } catch (error) {
-      if (isDailyQuotaError(error)) {
-        res.status(429).json({
-          code: 'QUOTA_EXCEEDED',
-          error:
-            'Günlük Gemini API kotası doldu. Metinleri aşağıdan elle kısaltabilir veya Settings > Secrets panelinden faturalandırması açık bir API anahtarı seçebilirsiniz.',
-        });
-        return;
-      }
-      console.error('Punch-up script error:', getErrorMessage(error));
-      res.status(500).json({
-        error: `Metinler kısaltılamadı: ${getErrorMessage(error)}`,
       });
     }
   });

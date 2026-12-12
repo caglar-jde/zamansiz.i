@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "ArchiveEntry": {
+      "title": "ArchiveEntry",
+      "description": "A user-owned archived video record storing metadata, optional Google Drive file references, and the lightweight editable studio snapshot (scenes, script, visual & audio configuration — never raw MP4 or base64 blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique archive entry identifier matching the Firestore document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this archive entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "description": "Original topic prompt for the video.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "videoTitle": {
+          "type": "string",
+          "description": "Display title of the exported video.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "videoSubtitle": {
+          "type": "string",
+          "description": "Optional subtitle displayed on the video cover.",
+          "maxLength": 400
+        },
+        "category": {
+          "type": "string",
+          "description": "Visual theme category.",
+          "enum": ["hayat_dersi", "filozof", "psikoloji", "iliskiler"],
+          "maxLength": 32
+        },
+        "visualDensity": {
+          "type": "string",
+          "description": "Sketch visual density preset.",
+          "enum": ["dynamic", "single", "lino_woodcut", "cinematic_horizon"],
+          "maxLength": 32
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when the video was exported.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "videoSizeBytes": {
+          "type": "number",
+          "description": "Size of the exported MP4 video in bytes."
+        },
+        "syncedToDrive": {
+          "type": "boolean",
+          "description": "Whether the MP4 and snapshot have also been backed up to Google Drive."
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Google Drive folder ID for Zamansız'ı Stüdyo / Arşiv.",
+          "maxLength": 200
+        },
+        "driveSnapshotFileId": {
+          "type": "string",
+          "description": "Google Drive file ID for the .archive.json backup.",
+          "maxLength": 200
+        },
+        "driveVideoFileId": {
+          "type": "string",
+          "description": "Google Drive file ID for the exported .mp4 video.",
+          "maxLength": 200
+        },
+        "driveVideoWebViewLink": {
+          "type": "string",
+          "description": "Direct Google Drive viewer URL for the exported .mp4 video.",
+          "maxLength": 500
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "Lightweight editable studio snapshot (scenes, script, music and narrator settings without raw audio blobs)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "topic",
+        "videoTitle",
+        "category",
+        "visualDensity",
+        "exportedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/archiveEntries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/ArchiveEntry"
+      },
+      "description": "Stores each signed-in user's persistent archived videos and editable studio snapshots, strictly isolated per ownerId."
+    }
+  }
+}

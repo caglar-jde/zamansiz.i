@@ -1,4 +1,4 @@
-import {applyTurkishLongVowelMarks} from './turkishLongVowels';
+import {applyTurkishLongVowelMarks} from './turkishLongVowels.ts';
 /**
  * Pure TTS pronunciation normalizer for foreign & proper nouns inside Turkish narration,
  * plus stale-voiceover detection for manual scene edits.

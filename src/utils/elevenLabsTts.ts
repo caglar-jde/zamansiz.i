@@ -7,6 +7,22 @@
 export const ELEVENLABS_MODEL_ID = 'eleven_v4';
 export const ELEVENLABS_OUTPUT_FORMAT = 'mp3_44100_128';
 
+/**
+ * Higher stability prevents English-trained premade voices (like Adam) from
+ * randomly drawling or over-stretching Turkish vowels (e.g. "Aynaya" -> "Aynaaaya"),
+ * while keeping [whispers] tags and natural cadence intact.
+ */
+export const ELEVENLABS_VOICE_SETTINGS = {
+  stability: 0.8,
+  similarity_boost: 0.75,
+} as const;
+
+export function resolveElevenLabsLanguageCode(
+  language?: 'tr' | 'en' | 'bilingual',
+): 'tr' | 'en' {
+  return language === 'en' ? 'en' : 'tr';
+}
+
 export interface ElevenLabsVoice {
   voiceId: string;
   name: string;

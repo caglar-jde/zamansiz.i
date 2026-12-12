@@ -33,3 +33,8 @@ test('look-alike words stay untouched', () => {
   assert.equal(applyTurkishLongVowelMarks('fanila ve duvar'), 'fanila ve duvar');
   assert.equal(applyTurkishLongVowelMarks('ebediyen'), 'ebediyen');
 });
+
+test('strips accidental circumflex from everyday Turkish words like aynâ', () => {
+  assert.equal(applyTurkishLongVowelMarks('Aynâya baktığında'), 'Aynaya baktığında');
+  assert.equal(applyTurkishLongVowelMarks('zamân ve insân'), 'zaman ve insan');
+});

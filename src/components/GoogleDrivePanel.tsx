@@ -25,6 +25,7 @@ import {
   initGoogleDriveAuth,
   listStudioDriveFiles,
   logoutGoogleDrive,
+  subscribeGoogleDriveAuthChange,
   uploadBlobToDrive,
   type DriveFileItem,
 } from '../services/googleDriveAuth';
@@ -134,7 +135,7 @@ export function GoogleDrivePanel({
   }, []);
 
   useEffect(() => {
-    const unsubscribe = initGoogleDriveAuth(
+    const unsubscribeAuth = initGoogleDriveAuth(
       (authedUser, token) => {
         setUser(authedUser);
         setNeedsAuth(false);
@@ -145,7 +146,22 @@ export function GoogleDrivePanel({
         setNeedsAuth(true);
       },
     );
-    return () => unsubscribe();
+    const unsubscribeShared = subscribeGoogleDriveAuthChange(
+      ({user: nextUser, accessToken}) => {
+        setUser(nextUser);
+        if (nextUser && accessToken) {
+          setNeedsAuth(false);
+          void loadFiles(accessToken);
+        } else {
+          setNeedsAuth(true);
+          setDriveFiles([]);
+        }
+      },
+    );
+    return () => {
+      unsubscribeAuth();
+      unsubscribeShared();
+    };
   }, [loadFiles]);
 
   const handleLogin = async () => {

@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidSnapshotMap(snap) {
+      return snap is map
+        && snap.keys().hasAll(['topic', 'videoTitle', 'category', 'visualDensity', 'scenes'])
+        && snap.keys().hasOnly([
+          'topic',
+          'videoTitle',
+          'videoSubtitle',
+          'category',
+          'visualDensity',
+          'languageMode',
+          'includeIntroOutro',
+          'outroDurationSec',
+          'musicGenre',
+          'musicEnabled',
+          'musicVolume',
+          'synthBpm',
+          'synthCutoff',
+          'includeDrums',
+          'selectedPresetId',
+          'voiceEnabled',
+          'voiceVolume',
+          'whisperFinalScene',
+          'customReelsCaption',
+          'customCarouselCaption',
+          'customHashtagsText',
+          'customReflectionQuestion',
+          'carouselCoverTitle',
+          'carouselCoverSubtitle',
+          'scenes'
+        ])
+        && snap.topic is string && snap.topic.size() >= 1 && snap.topic.size() <= 300
+        && snap.videoTitle is string && snap.videoTitle.size() >= 1 && snap.videoTitle.size() <= 300
+        && isValidOptionalString(snap, 'videoSubtitle', 400)
+        && snap.category in ['hayat_dersi', 'filozof', 'psikoloji', 'iliskiler']
+        && snap.visualDensity in ['dynamic', 'single', 'lino_woodcut', 'cinematic_horizon']
+        && isValidOptionalString(snap, 'languageMode', 16)
+        && isValidOptionalBool(snap, 'includeIntroOutro')
+        && isValidOptionalNumber(snap, 'outroDurationSec', 1, 30)
+        && isValidOptionalString(snap, 'musicGenre', 64)
+        && isValidOptionalBool(snap, 'musicEnabled')
+        && isValidOptionalNumber(snap, 'musicVolume', 0, 2)
+        && isValidOptionalNumber(snap, 'synthBpm', 40, 220)
+        && isValidOptionalNumber(snap, 'synthCutoff', 100, 12000)
+        && isValidOptionalBool(snap, 'includeDrums')
+        && isValidOptionalString(snap, 'selectedPresetId', 120)
+        && isValidOptionalBool(snap, 'voiceEnabled')
+        && isValidOptionalNumber(snap, 'voiceVolume', 0, 2)
+        && isValidOptionalBool(snap, 'whisperFinalScene')
+        && isValidOptionalString(snap, 'customReelsCaption', 4000)
+        && isValidOptionalString(snap, 'customCarouselCaption', 4000)
+        && isValidOptionalString(snap, 'customHashtagsText', 1000)
+        && isValidOptionalString(snap, 'customReflectionQuestion', 500)
+        && isValidOptionalString(snap, 'carouselCoverTitle', 300)
+        && isValidOptionalString(snap, 'carouselCoverSubtitle', 400)
+        && snap.scenes is list
+        && snap.scenes.size() >= 1
+        && snap.scenes.size() <= 12
+        && snap.scenes[0] is map;
+    }
+
+    function isValidArchiveEntry(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'topic',
+          'videoTitle',
+          'category',
+          'visualDensity',
+          'exportedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'topic',
+          'videoTitle',
+          'videoSubtitle',
+          'category',
+          'visualDensity',
+          'exportedAt',
+          'videoSizeBytes',
+          'syncedToDrive',
+          'driveFolderId',
+          'driveSnapshotFileId',
+          'driveVideoFileId',
+          'driveVideoWebViewLink',
+          'snapshot',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 300
+        && data.videoTitle is string && data.videoTitle.size() >= 1 && data.videoTitle.size() <= 300
+        && isValidOptionalString(data, 'videoSubtitle', 400)
+        && data.category is string && data.category.size() <= 32
+        && data.category in ['hayat_dersi', 'filozof', 'psikoloji', 'iliskiler']
+        && data.visualDensity is string && data.visualDensity.size() <= 32
+        && data.visualDensity in ['dynamic', 'single', 'lino_woodcut', 'cinematic_horizon']
+        && data.exportedAt is string && data.exportedAt.size() >= 1 && data.exportedAt.size() <= 64
+        && isValidOptionalNumber(data, 'videoSizeBytes', 0, 500000000)
+        && isValidOptionalBool(data, 'syncedToDrive')
+        && isValidOptionalString(data, 'driveFolderId', 200)
+        && isValidOptionalString(data, 'driveSnapshotFileId', 200)
+        && isValidOptionalString(data, 'driveVideoFileId', 200)
+        && isValidOptionalString(data, 'driveVideoWebViewLink', 500)
+        && (!('snapshot' in data) || isValidSnapshotMap(data.snapshot))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /archiveEntries/{entryId} {
+      allow get: if isSignedIn()
+        && isValidId(entryId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidArchiveEntry(incoming())
+        && incoming().id == entryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidArchiveEntry(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update Google Drive sync metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'syncedToDrive',
+            'driveFolderId',
+            'driveSnapshotFileId',
+            'driveVideoFileId',
+            'driveVideoWebViewLink',
+            'videoSizeBytes',
+            'updatedAt'
+          ])
+          ||
+          // Action 2: Update archive metadata / studio snapshot
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'topic',
+            'videoTitle',
+            'videoSubtitle',
+            'category',
+            'visualDensity',
+            'exportedAt',
+            'videoSizeBytes',
+            'snapshot',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(entryId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

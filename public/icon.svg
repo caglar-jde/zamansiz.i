@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Zamansız'ı">
+  <rect width="512" height="512" rx="108" fill="#EFE9DC"/>
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="none" stroke="#B8893A" stroke-opacity="0.28" stroke-width="6"/>
+  <path d="M142 126h228v32L210 354h162v32H140v-32l160-196H142z" fill="#B0843E"/>
+  <path d="M196 158c0 54 44 82 60 98-16 16-60 44-60 98h120c0-54-44-82-60-98 16-16 60-44 60-98H196z" fill="none" stroke="#8C6527" stroke-width="8" stroke-opacity="0.55"/>
+  <circle cx="256" cy="276" r="5" fill="#B0843E"/>
+  <circle cx="256" cy="296" r="5" fill="#B0843E"/>
+  <path d="M214 348c14-14 30-22 42-22s28 8 42 22z" fill="#B0843E" fill-opacity="0.85"/>
+</svg>

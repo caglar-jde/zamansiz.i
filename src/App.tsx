@@ -63,11 +63,39 @@ import {BrandCardCanvas} from './components/BrandCardCanvas';
 import {SocialPublishCopyPanel} from './components/SocialPublishCopyPanel';
 import {InstagramPublishPanel} from './components/InstagramPublishPanel';
 import {GoogleDrivePanel} from './components/GoogleDrivePanel';
-import {VideoArchiveSection} from './components/VideoArchiveSection';
+import {
+  VideoArchiveSection,
+  type ArchiveBusyAction,
+} from './components/VideoArchiveSection';
+import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import type {SavedDriveProjectPayload} from './utils/googleDriveUtils';
+import type {User as FirebaseAuthUser} from 'firebase/auth';
+import {
+  DriveUnauthorizedError,
+  clearGoogleDriveAccessToken,
+  deleteDriveArchiveEntry,
+  downloadDriveFileBlob,
+  getCurrentGoogleDriveUser,
+  getGoogleDriveAccessToken,
+  googleDriveSignIn,
+  initGoogleDriveAuth,
+  listDriveArchiveEntries,
+  loadDriveArchiveSnapshot,
+  logoutGoogleDrive,
+  saveArchiveEntryToDrive,
+  subscribeGoogleDriveAuthChange,
+} from './services/googleDriveAuth';
+import {
+  deleteFirestoreArchiveEntry,
+  getFirestoreArchiveSnapshot,
+  listFirestoreArchiveEntries,
+  saveFirestoreArchiveEntry,
+  updateFirestoreArchiveDriveSync,
+} from './services/firestoreArchive';
 import {
   deleteArchivedVideoRecord,
   getArchivedVideoRecord,
+  mergeLocalAndDriveArchiveEntries,
   saveArchivedVideoRecord,
   triggerArchiveBlobDownload,
   type ArchivedTopicEntry,
@@ -1214,6 +1242,9 @@ export default function App() {
     textContent?: string;
   } | null>(null);
   const [isGeneratingScriptOnly, setIsGeneratingScriptOnly] = useState(false);
+  const [rewritingSceneIds, setRewritingSceneIds] = useState<
+    Record<number, boolean>
+  >({});
   const [scriptError, setScriptError] = useState<string | null>(null);
   const [scriptPreparedFlag, setScriptPreparedFlag] = useState(false);
 
@@ -1427,9 +1458,8 @@ export default function App() {
   const [archiveBusyEntryId, setArchiveBusyEntryId] = useState<string | null>(
     null,
   );
-  const [archiveBusyAction, setArchiveBusyAction] = useState<
-    'edit' | 'download' | 'preview' | null
-  >(null);
+  const [archiveBusyAction, setArchiveBusyAction] =
+    useState<ArchiveBusyAction>(null);
   const [archiveStatusNote, setArchiveStatusNote] = useState<string | null>(
     null,
   );
@@ -1437,6 +1467,25 @@ export default function App() {
     entry: ArchivedTopicEntry;
     url: string;
   } | null>(null);
+
+  // Google Drive Video Archive sync state
+  const [driveArchiveUser, setDriveArchiveUser] =
+    useState<FirebaseAuthUser | null>(() => getCurrentGoogleDriveUser());
+  const [driveArchiveConnected, setDriveArchiveConnected] = useState<boolean>(
+    () => Boolean(getGoogleDriveAccessToken()),
+  );
+  const [driveArchiveFolderId, setDriveArchiveFolderId] = useState<
+    string | null
+  >(null);
+  const [isDriveArchiveLoggingIn, setIsDriveArchiveLoggingIn] =
+    useState<boolean>(false);
+  const [isDriveArchiveSyncing, setIsDriveArchiveSyncing] =
+    useState<boolean>(false);
+  const [isUploadingAllArchiveToDrive, setIsUploadingAllArchiveToDrive] =
+    useState<boolean>(false);
+  const [driveArchiveError, setDriveArchiveError] = useState<string | null>(
+    null,
+  );
 
   // Narrator / Combined Preview state
   const [previewLoadingMode, setPreviewLoadingMode] = useState<
@@ -2455,7 +2504,11 @@ export default function App() {
   );
 
   const regenerateSingleSceneVoice = useCallback(
-    async (sceneId: number, textOverride?: string) => {
+    async (
+      sceneId: number,
+      textOverride?: string,
+      options?: {forceRefresh?: boolean},
+    ) => {
       if (sceneEditTimersRef.current[sceneId]) {
         window.clearTimeout(sceneEditTimersRef.current[sceneId]);
         delete sceneEditTimersRef.current[sceneId];
@@ -2498,6 +2551,7 @@ export default function App() {
             language: lang,
             voiceEngine: effectiveVoiceEngine,
             whisperFinalScene: whisperFinalSceneRef.current,
+            forceRefresh: Boolean(options?.forceRefresh),
           }),
         });
         const ttsData = await parseApiJsonResponse<{
@@ -2757,27 +2811,34 @@ export default function App() {
     }
   };
 
-  const prepareScriptFromPage1 = async (advanceToStep2 = false): Promise<StoryScene[] | null> => {
+  const prepareScriptFromPage1 = async (
+    advanceToStep2 = false,
+    options?: {forceNewAngle?: boolean},
+  ): Promise<StoryScene[] | null> => {
     setScriptError(null);
     setBuildError(null);
 
-    const cleanTopic = topicInput.trim();
+    const forceNewAngle = Boolean(options?.forceNewAngle);
+    const cleanTopic = (
+      topicInput.trim() || (forceNewAngle ? videoTitle.trim() : '')
+    ).trim();
     const cleanCustom = customScriptInput.trim();
 
     if (scriptSourceMode === 'topic' && !cleanTopic) {
       setScriptError('Lütfen önce bir video konusu yazın.');
       return null;
     }
-    if (scriptSourceMode === 'write' && !cleanCustom) {
+    if (scriptSourceMode === 'write' && !cleanCustom && !forceNewAngle) {
       setScriptError('Lütfen video için kendi senaryo metninizi yazın.');
       return null;
     }
-    if (scriptSourceMode === 'file' && !attachedScriptFile) {
+    if (scriptSourceMode === 'file' && !attachedScriptFile && !forceNewAngle) {
       setScriptError('Lütfen önce bir senaryo dosyası (.txt, .md, .pdf) ekleyin.');
       return null;
     }
 
     const isDefaultKintsugi =
+      !forceNewAngle &&
       scriptSourceMode === 'topic' &&
       cleanTopic.toLowerCase() === DEFAULT_KINTSUGI_TOPIC.toLowerCase() &&
       category === 'hayat_dersi' &&
@@ -2820,6 +2881,16 @@ export default function App() {
 
     setIsGeneratingScriptOnly(true);
     try {
+      const previousDraftSummary = forceNewAngle
+        ? scenes
+            .map(
+              (sc, idx) =>
+                `Sahne ${idx + 1}: ${(sc.voiceover || sc.caption || '').trim()}`,
+            )
+            .filter((line) => !line.endsWith(':'))
+            .join('\n')
+        : '';
+
       const payload: Record<string, unknown> = {
         topic: cleanTopic,
         category,
@@ -2827,9 +2898,12 @@ export default function App() {
         hookStyle,
         visualDensity,
         languageMode,
+        ...(forceNewAngle
+          ? {forceNewAngle: true, previousDraftSummary}
+          : {}),
       };
 
-      if (scriptSourceMode === 'write') {
+      if (scriptSourceMode === 'write' && cleanCustom) {
         payload.customScript = cleanCustom;
       } else if (scriptSourceMode === 'file' && attachedScriptFile) {
         payload.fileName = attachedScriptFile.name;
@@ -4384,8 +4458,13 @@ export default function App() {
       if (exportedTopicTitle) {
         const exportedKey = normalizeTopicKey(exportedTopicTitle);
         const entryId = `${Date.now()}`;
-        const supersededIds = archivedTopics
-          .filter((item) => normalizeTopicKey(item.topic) === exportedKey)
+        const exportedAtIso = new Date().toISOString();
+        const supersededLocalOnlyIds = archivedTopics
+          .filter(
+            (item) =>
+              normalizeTopicKey(item.topic) === exportedKey &&
+              !item.syncedToDrive,
+          )
           .map((item) => item.id);
 
         const snapshot: ArchivedVideoSnapshot = {
@@ -4435,35 +4514,127 @@ export default function App() {
           sceneAudios: {...sceneAudios},
         };
 
-        for (const oldId of supersededIds) {
+        for (const oldId of supersededLocalOnlyIds) {
           void deleteArchivedVideoRecord(oldId);
         }
         const savedDb = await saveArchivedVideoRecord({
           id: entryId,
-          savedAt: new Date().toISOString(),
+          savedAt: exportedAtIso,
           videoBlob,
           snapshot,
         });
 
+        const baseEntry: ArchivedTopicEntry = {
+          id: entryId,
+          topic: snapshot.topic,
+          videoTitle: exportedTopicTitle,
+          category,
+          visualDensity,
+          exportedAt: exportedAtIso,
+          hasVideoBlob: savedDb,
+          hasSnapshot: savedDb,
+          videoSizeBytes: videoBlob.size,
+          syncedToCloud: false,
+          syncedToDrive: false,
+        };
+
         setArchivedTopics((prev) => {
           const filtered = prev.filter(
-            (item) => normalizeTopicKey(item.topic) !== exportedKey,
+            (item) =>
+              !(
+                normalizeTopicKey(item.topic) === exportedKey &&
+                !item.syncedToDrive &&
+                !item.syncedToCloud
+              ),
           );
-          return [
-            {
-              id: entryId,
-              topic: snapshot.topic,
-              videoTitle: exportedTopicTitle,
-              category,
-              visualDensity,
-              exportedAt: new Date().toISOString(),
-              hasVideoBlob: savedDb,
-              hasSnapshot: savedDb,
-              videoSizeBytes: videoBlob.size,
-            },
-            ...filtered,
-          ];
+          return [baseEntry, ...filtered];
         });
+
+        // 1. Always persist permanently to Firebase Cloud Archive whenever signed in
+        // (persisted Firebase Auth session survives page reloads with zero re-login)
+        const currentCloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+        if (currentCloudUid) {
+          try {
+            await saveFirestoreArchiveEntry(
+              currentCloudUid,
+              baseEntry,
+              snapshot,
+            );
+            baseEntry.syncedToCloud = true;
+            setArchivedTopics((prev) =>
+              prev.map((item) =>
+                item.id === entryId ? {...item, syncedToCloud: true} : item,
+              ),
+            );
+          } catch (cloudErr) {
+            setDriveArchiveError(
+              cloudErr instanceof Error
+                ? `Bulut arşivine kayıt sırasında sorun oluştu: ${cloudErr.message}`
+                : 'Bulut arşivine kaydedilemedi.',
+            );
+          }
+        }
+
+        // 2. Also back up the raw .mp4 + full snapshot to Google Drive if connected
+        const activeDriveToken = getGoogleDriveAccessToken();
+        if (activeDriveToken) {
+          setArchiveStatusNote(
+            `"${exportedTopicTitle}" Google Drive Arşiv klasörüne otomatik yedekleniyor...`,
+          );
+          try {
+            const syncedEntry = await saveArchiveEntryToDrive(
+              activeDriveToken,
+              {
+                entry: baseEntry,
+                snapshot,
+                videoBlob,
+              },
+            );
+            setDriveArchiveFolderId(
+              (prev) => syncedEntry.driveFolderId ?? prev,
+            );
+            setArchivedTopics((prev) =>
+              prev.map((item) =>
+                item.id === entryId
+                  ? {
+                      ...item,
+                      ...syncedEntry,
+                      syncedToCloud: Boolean(
+                        item.syncedToCloud || baseEntry.syncedToCloud,
+                      ),
+                      hasVideoBlob: item.hasVideoBlob,
+                    }
+                  : item,
+              ),
+            );
+            if (currentCloudUid) {
+              void updateFirestoreArchiveDriveSync(
+                currentCloudUid,
+                syncedEntry,
+                snapshot,
+              ).catch(() => {
+                // ignore secondary metadata sync errors
+              });
+            }
+            setArchiveStatusNote(
+              `"${exportedTopicTitle}" hem bulut arşivine hem de Google Drive'daki "Zamansız'ı Stüdyo / Arşiv" klasörüne kaydedildi.`,
+            );
+          } catch (driveErr) {
+            if (driveErr instanceof DriveUnauthorizedError) {
+              clearGoogleDriveAccessToken();
+              setDriveArchiveConnected(false);
+            }
+            setDriveArchiveError(
+              driveErr instanceof Error
+                ? `Google Drive yedeklemesi tamamlanamadı: ${driveErr.message}`
+                : "Video cihaza kaydedildi ancak Google Drive'a yedeklenemedi.",
+            );
+          }
+        } else if (baseEntry.syncedToCloud) {
+          setArchiveStatusNote(
+            `"${exportedTopicTitle}" kalıcı bulut arşivine kaydedildi.`,
+          );
+        }
       }
     } catch (error) {
       setExportError(error instanceof Error ? error.message : String(error));
@@ -4561,13 +4732,392 @@ export default function App() {
     [clearPendingSceneEditTimers],
   );
 
+  const syncArchiveFromCloud = useCallback(async (uid: string) => {
+    setIsDriveArchiveSyncing(true);
+    setDriveArchiveError(null);
+    try {
+      const {entries, snapshots} = await listFirestoreArchiveEntries(uid);
+      if (entries.length > 0) {
+        for (const entry of entries) {
+          const cloudSnap = snapshots[entry.id];
+          if (cloudSnap) {
+            const existingLocal = await getArchivedVideoRecord(entry.id);
+            if (!existingLocal?.snapshot) {
+              await saveArchivedVideoRecord({
+                id: entry.id,
+                savedAt: entry.exportedAt,
+                videoBlob: existingLocal?.videoBlob,
+                snapshot: cloudSnap,
+              });
+            }
+          }
+        }
+        const firstFolderId = entries.find((e) => e.driveFolderId)?.driveFolderId;
+        if (firstFolderId) {
+          setDriveArchiveFolderId((prev) => prev ?? firstFolderId);
+        }
+        setArchivedTopics((prev) =>
+          mergeLocalAndDriveArchiveEntries(prev, entries),
+        );
+      }
+    } catch (err) {
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : 'Bulut arşivi yüklenirken bir sorun oluştu.',
+      );
+    } finally {
+      setIsDriveArchiveSyncing(false);
+    }
+  }, []);
+
+  const syncArchiveFromDrive = useCallback(
+    async (explicitToken?: string | null) => {
+      const token = explicitToken ?? getGoogleDriveAccessToken();
+      const cloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+
+      if (!token) {
+        setDriveArchiveConnected(false);
+        if (cloudUid) {
+          await syncArchiveFromCloud(cloudUid);
+        }
+        return;
+      }
+
+      setIsDriveArchiveSyncing(true);
+      setDriveArchiveError(null);
+      try {
+        const [{archiveFolderId, entries: driveEntries}, cloudResult] =
+          await Promise.all([
+            listDriveArchiveEntries(token),
+            cloudUid
+              ? listFirestoreArchiveEntries(cloudUid).catch(() => ({
+                  entries: [] as ArchivedTopicEntry[],
+                  snapshots: {} as Record<string, ArchivedVideoSnapshot>,
+                }))
+              : Promise.resolve({
+                  entries: [] as ArchivedTopicEntry[],
+                  snapshots: {} as Record<string, ArchivedVideoSnapshot>,
+                }),
+          ]);
+
+        if (archiveFolderId) {
+          setDriveArchiveFolderId(archiveFolderId);
+        }
+        setDriveArchiveConnected(true);
+
+        if (cloudResult.entries.length > 0) {
+          for (const entry of cloudResult.entries) {
+            const cloudSnap = cloudResult.snapshots[entry.id];
+            if (cloudSnap) {
+              const existingLocal = await getArchivedVideoRecord(entry.id);
+              if (!existingLocal?.snapshot) {
+                await saveArchivedVideoRecord({
+                  id: entry.id,
+                  savedAt: entry.exportedAt,
+                  videoBlob: existingLocal?.videoBlob,
+                  snapshot: cloudSnap,
+                });
+              }
+            }
+          }
+        }
+
+        // Mirror Drive-only archive entries into Firestore so they remain visible on future reloads without Drive login
+        if (cloudUid && driveEntries.length > 0) {
+          const cloudIds = new Set(cloudResult.entries.map((e) => e.id));
+          for (const driveEntry of driveEntries) {
+            if (!cloudIds.has(driveEntry.id)) {
+              void updateFirestoreArchiveDriveSync(cloudUid, driveEntry).catch(
+                () => {
+                  // ignore best-effort mirror failure
+                },
+              );
+            }
+          }
+        }
+
+        const combinedRemote = mergeLocalAndDriveArchiveEntries(
+          cloudResult.entries,
+          driveEntries,
+        );
+        if (combinedRemote.length > 0) {
+          setArchivedTopics((prev) =>
+            mergeLocalAndDriveArchiveEntries(prev, combinedRemote),
+          );
+        }
+      } catch (err) {
+        if (err instanceof DriveUnauthorizedError) {
+          clearGoogleDriveAccessToken();
+          setDriveArchiveConnected(false);
+        }
+        setDriveArchiveError(
+          err instanceof Error
+            ? err.message
+            : 'Google Drive arşivi senkronize edilemedi.',
+        );
+      } finally {
+        setIsDriveArchiveSyncing(false);
+      }
+    },
+    [syncArchiveFromCloud],
+  );
+
+  useEffect(() => {
+    const unsubscribeAuth = initGoogleDriveAuth(
+      (authedUser, token) => {
+        setDriveArchiveUser(authedUser);
+        setDriveArchiveConnected(true);
+        void syncArchiveFromDrive(token);
+      },
+      (maybeUser) => {
+        setDriveArchiveUser(maybeUser);
+        setDriveArchiveConnected(false);
+        // Firebase Auth persists the signed-in user automatically across reloads:
+        // immediately load the permanent cloud archive with ZERO login prompt!
+        if (maybeUser?.uid) {
+          void syncArchiveFromCloud(maybeUser.uid);
+        }
+      },
+    );
+    const unsubscribeShared = subscribeGoogleDriveAuthChange(
+      ({user: nextUser, accessToken}) => {
+        setDriveArchiveUser(nextUser);
+        if (nextUser && accessToken) {
+          setDriveArchiveConnected(true);
+          void syncArchiveFromDrive(accessToken);
+        } else {
+          setDriveArchiveConnected(false);
+        }
+      },
+    );
+    return () => {
+      unsubscribeAuth();
+      unsubscribeShared();
+    };
+  }, [syncArchiveFromCloud, syncArchiveFromDrive]);
+
+  const handleDriveArchiveSignIn = async (): Promise<string | null> => {
+    setIsDriveArchiveLoggingIn(true);
+    setDriveArchiveError(null);
+    setArchiveStatusNote(null);
+    try {
+      const result = await googleDriveSignIn();
+      setDriveArchiveUser(result.user);
+      setDriveArchiveConnected(true);
+      await syncArchiveFromDrive(result.accessToken);
+      return result.accessToken;
+    } catch (err) {
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : 'Google ile giriş tamamlanamadı.',
+      );
+      return null;
+    } finally {
+      setIsDriveArchiveLoggingIn(false);
+    }
+  };
+
+  const handleDriveArchiveSignOut = async () => {
+    setDriveArchiveError(null);
+    setArchiveStatusNote(null);
+    await logoutGoogleDrive();
+    setDriveArchiveUser(null);
+    setDriveArchiveConnected(false);
+    setDriveArchiveFolderId(null);
+  };
+
+  const handleArchiveUploadToDrive = async (entry: ArchivedTopicEntry) => {
+    setArchiveStatusNote(null);
+    setDriveArchiveError(null);
+    let token = getGoogleDriveAccessToken();
+    if (!token) {
+      token = await handleDriveArchiveSignIn();
+      if (!token) return;
+    }
+
+    setArchiveBusyEntryId(entry.id);
+    setArchiveBusyAction('upload');
+    try {
+      const record = await getArchivedVideoRecord(entry.id);
+      setArchiveStatusNote(
+        `"${entry.videoTitle || entry.topic}" Google Drive Arşiv klasörüne yükleniyor...`,
+      );
+      const syncedEntry = await saveArchiveEntryToDrive(token, {
+        entry,
+        snapshot: record?.snapshot,
+        videoBlob: record?.videoBlob,
+      });
+      setDriveArchiveFolderId((prev) => syncedEntry.driveFolderId ?? prev);
+
+      const cloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+      if (cloudUid) {
+        await updateFirestoreArchiveDriveSync(
+          cloudUid,
+          syncedEntry,
+          record?.snapshot,
+        ).catch(() => {
+          // ignore secondary sync failure
+        });
+      }
+
+      setArchivedTopics((prev) =>
+        prev.map((item) =>
+          item.id === entry.id
+            ? {
+                ...item,
+                ...syncedEntry,
+                syncedToCloud: Boolean(item.syncedToCloud || cloudUid),
+                hasVideoBlob: item.hasVideoBlob,
+              }
+            : item,
+        ),
+      );
+      setArchiveStatusNote(
+        `"${entry.videoTitle || entry.topic}" Google Drive Arşiv klasörüne yedeklendi.`,
+      );
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : "Video Google Drive'a yüklenemedi.",
+      );
+    } finally {
+      setArchiveBusyEntryId(null);
+      setArchiveBusyAction(null);
+    }
+  };
+
+  const handleUploadAllLocalArchiveToDrive = async () => {
+    const localOnlyEntries = archivedTopics.filter((e) => !e.syncedToDrive);
+    if (localOnlyEntries.length === 0) return;
+    let token = getGoogleDriveAccessToken();
+    if (!token) {
+      token = await handleDriveArchiveSignIn();
+      if (!token) return;
+    }
+
+    setIsUploadingAllArchiveToDrive(true);
+    setDriveArchiveError(null);
+    let uploadedCount = 0;
+    const cloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+    try {
+      for (const entry of localOnlyEntries) {
+        setArchiveStatusNote(
+          `Drive'a yedekleniyor (${uploadedCount + 1}/${localOnlyEntries.length}): "${entry.videoTitle || entry.topic}"...`,
+        );
+        const record = await getArchivedVideoRecord(entry.id);
+        const syncedEntry = await saveArchiveEntryToDrive(token, {
+          entry,
+          snapshot: record?.snapshot,
+          videoBlob: record?.videoBlob,
+        });
+        setDriveArchiveFolderId((prev) => syncedEntry.driveFolderId ?? prev);
+        if (cloudUid) {
+          await updateFirestoreArchiveDriveSync(
+            cloudUid,
+            syncedEntry,
+            record?.snapshot,
+          ).catch(() => {
+            // ignore secondary sync failure
+          });
+        }
+        setArchivedTopics((prev) =>
+          prev.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  ...syncedEntry,
+                  syncedToCloud: Boolean(item.syncedToCloud || cloudUid),
+                  hasVideoBlob: item.hasVideoBlob,
+                }
+              : item,
+          ),
+        );
+        uploadedCount += 1;
+      }
+      setArchiveStatusNote(
+        `${uploadedCount} video Google Drive'daki "Zamansız'ı Stüdyo / Arşiv" klasörüne yedeklendi.`,
+      );
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : "Bazı videolar Google Drive'a yedeklenemedi.",
+      );
+    } finally {
+      setIsUploadingAllArchiveToDrive(false);
+    }
+  };
+
   const handleArchiveEdit = async (entry: ArchivedTopicEntry) => {
     setArchiveStatusNote(null);
+    setDriveArchiveError(null);
     setArchiveBusyEntryId(entry.id);
     setArchiveBusyAction('edit');
 
     try {
-      const record = await getArchivedVideoRecord(entry.id);
+      let record = await getArchivedVideoRecord(entry.id);
+      // Prefer Firestore Cloud Archive first — works immediately with ZERO Drive re-login!
+      if (!record?.snapshot && getCurrentGoogleDriveUser()?.uid) {
+        const cloudSnap = await getFirestoreArchiveSnapshot(entry.id).catch(
+          () => null,
+        );
+        if (cloudSnap) {
+          await saveArchivedVideoRecord({
+            id: entry.id,
+            savedAt: entry.exportedAt,
+            videoBlob: record?.videoBlob,
+            snapshot: cloudSnap,
+          });
+          record = {
+            id: entry.id,
+            savedAt: entry.exportedAt,
+            videoBlob: record?.videoBlob,
+            snapshot: cloudSnap,
+          };
+        }
+      }
+
+      if (!record?.snapshot && entry.driveSnapshotFileId) {
+        let token = getGoogleDriveAccessToken();
+        if (!token) {
+          token = await handleDriveArchiveSignIn();
+        }
+        if (token) {
+          setArchiveStatusNote(
+            `"${entry.videoTitle || entry.topic}" sahne kurgusu Google Drive'dan indiriliyor...`,
+          );
+          const drivePayload = await loadDriveArchiveSnapshot(
+            token,
+            entry.driveSnapshotFileId,
+          );
+          if (drivePayload?.snapshot) {
+            await saveArchivedVideoRecord({
+              id: entry.id,
+              savedAt: entry.exportedAt,
+              videoBlob: record?.videoBlob,
+              snapshot: drivePayload.snapshot,
+            });
+            record = {
+              id: entry.id,
+              savedAt: entry.exportedAt,
+              videoBlob: record?.videoBlob,
+              snapshot: drivePayload.snapshot,
+            };
+          }
+        }
+      }
+
       if (record?.snapshot) {
         restoreArchivedSnapshot(record.snapshot);
         setArchiveStatusNote(
@@ -4587,6 +5137,16 @@ export default function App() {
         );
         openWorkspaceTab('wizard');
       }
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : "Proje Google Drive'dan yüklenemedi.",
+      );
     } finally {
       setArchiveBusyEntryId(null);
       setArchiveBusyAction(null);
@@ -4595,11 +5155,48 @@ export default function App() {
 
   const handleArchiveDownload = async (entry: ArchivedTopicEntry) => {
     setArchiveStatusNote(null);
+    setDriveArchiveError(null);
     setArchiveBusyEntryId(entry.id);
     setArchiveBusyAction('download');
 
     try {
-      const record = await getArchivedVideoRecord(entry.id);
+      let record = await getArchivedVideoRecord(entry.id);
+
+      // If not cached locally AND Drive is already connected, download the .mp4 directly from Drive
+      const activeDownloadToken = getGoogleDriveAccessToken();
+      if (!record?.videoBlob && entry.driveVideoFileId && activeDownloadToken) {
+        setArchiveStatusNote(
+          `"${entry.videoTitle || entry.topic}" Google Drive'dan indiriliyor...`,
+        );
+        const driveBlob = await downloadDriveFileBlob(
+          activeDownloadToken,
+          entry.driveVideoFileId,
+        );
+        await saveArchivedVideoRecord({
+          id: entry.id,
+          savedAt: entry.exportedAt,
+          videoBlob: driveBlob,
+          snapshot: record?.snapshot,
+        });
+        record = {
+          id: entry.id,
+          savedAt: entry.exportedAt,
+          videoBlob: driveBlob,
+          snapshot: record?.snapshot,
+        };
+        setArchivedTopics((prev) =>
+          prev.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  hasVideoBlob: true,
+                  videoSizeBytes: driveBlob.size,
+                }
+              : item,
+          ),
+        );
+      }
+
       if (record?.videoBlob) {
         const isLegacyWebm = record.videoBlob.type
           .toLowerCase()
@@ -4640,7 +5237,67 @@ export default function App() {
           entry.videoTitle || entry.topic,
           'mp4',
         );
+        setArchiveStatusNote(null);
         return;
+      }
+
+      // Next, try loading lightweight snapshot from Firestore Cloud Archive (zero re-login!)
+      if (!record?.snapshot && getCurrentGoogleDriveUser()?.uid) {
+        const cloudSnap = await getFirestoreArchiveSnapshot(entry.id).catch(
+          () => null,
+        );
+        if (cloudSnap) {
+          record = {
+            id: entry.id,
+            savedAt: entry.exportedAt,
+            snapshot: cloudSnap,
+          };
+        }
+      }
+
+      // If still missing locally and in cloud, fall back to Google Drive MP4 or snapshot
+      if (!record?.snapshot && (entry.driveVideoFileId || entry.driveSnapshotFileId)) {
+        let token = getGoogleDriveAccessToken();
+        if (!token) {
+          token = await handleDriveArchiveSignIn();
+        }
+        if (token) {
+          if (entry.driveVideoFileId) {
+            setArchiveStatusNote(
+              `"${entry.videoTitle || entry.topic}" Google Drive'dan indiriliyor...`,
+            );
+            const driveBlob = await downloadDriveFileBlob(
+              token,
+              entry.driveVideoFileId,
+            );
+            await saveArchivedVideoRecord({
+              id: entry.id,
+              savedAt: entry.exportedAt,
+              videoBlob: driveBlob,
+              snapshot: record?.snapshot,
+            });
+            triggerArchiveBlobDownload(
+              driveBlob,
+              entry.videoTitle || entry.topic,
+              'mp4',
+            );
+            setArchiveStatusNote(null);
+            return;
+          }
+          if (entry.driveSnapshotFileId) {
+            const drivePayload = await loadDriveArchiveSnapshot(
+              token,
+              entry.driveSnapshotFileId,
+            );
+            if (drivePayload?.snapshot) {
+              record = {
+                id: entry.id,
+                savedAt: entry.exportedAt,
+                snapshot: drivePayload.snapshot,
+              };
+            }
+          }
+        }
       }
 
       if (record?.snapshot) {
@@ -4722,6 +5379,10 @@ export default function App() {
       );
       openWorkspaceTab('wizard');
     } catch (error) {
+      if (error instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
       setArchiveStatusNote(
         error instanceof Error
           ? `Arşiv videosu indirilemedi: ${error.message}`
@@ -4735,13 +5396,55 @@ export default function App() {
 
   const handleArchivePreview = async (entry: ArchivedTopicEntry) => {
     setArchiveStatusNote(null);
+    setDriveArchiveError(null);
     setArchiveBusyEntryId(entry.id);
     setArchiveBusyAction('preview');
     try {
-      const record = await getArchivedVideoRecord(entry.id);
+      let record = await getArchivedVideoRecord(entry.id);
+      if (!record?.videoBlob && entry.driveVideoFileId) {
+        let token = getGoogleDriveAccessToken();
+        if (!token) {
+          token = await handleDriveArchiveSignIn();
+        }
+        if (!token) {
+          return;
+        }
+        setArchiveStatusNote(
+          `"${entry.videoTitle || entry.topic}" önizleme için Google Drive'dan yükleniyor...`,
+        );
+        const driveBlob = await downloadDriveFileBlob(
+          token,
+          entry.driveVideoFileId,
+        );
+        await saveArchivedVideoRecord({
+          id: entry.id,
+          savedAt: entry.exportedAt,
+          videoBlob: driveBlob,
+          snapshot: record?.snapshot,
+        });
+        record = {
+          id: entry.id,
+          savedAt: entry.exportedAt,
+          videoBlob: driveBlob,
+          snapshot: record?.snapshot,
+        };
+        setArchivedTopics((prev) =>
+          prev.map((item) =>
+            item.id === entry.id
+              ? {
+                  ...item,
+                  hasVideoBlob: true,
+                  videoSizeBytes: driveBlob.size,
+                }
+              : item,
+          ),
+        );
+        setArchiveStatusNote(null);
+      }
+
       if (!record?.videoBlob) {
         setArchiveStatusNote(
-          'Kayıtlı video dosyası tarayıcı önbelleğinde bulunamadı; İndir veya Düzenle seçeneğiyle yeniden oluşturabilirsiniz.',
+          'Kayıtlı video dosyası bulunamadı; İndir veya Düzenle seçeneğiyle yeniden oluşturabilirsiniz.',
         );
         return;
       }
@@ -4752,19 +5455,76 @@ export default function App() {
         entry,
         url: URL.createObjectURL(record.videoBlob),
       });
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : "Video Google Drive'dan açılamadı.",
+      );
     } finally {
       setArchiveBusyEntryId(null);
       setArchiveBusyAction(null);
     }
   };
 
-  const handleArchiveRemove = (entry: ArchivedTopicEntry) => {
-    if (archivePreviewVideo?.entry.id === entry.id) {
-      URL.revokeObjectURL(archivePreviewVideo.url);
-      setArchivePreviewVideo(null);
+  const handleArchiveRemove = async (entry: ArchivedTopicEntry) => {
+    setArchiveStatusNote(null);
+    setDriveArchiveError(null);
+    setArchiveBusyEntryId(entry.id);
+    setArchiveBusyAction('delete');
+    try {
+      if (
+        entry.syncedToDrive &&
+        (entry.driveSnapshotFileId || entry.driveVideoFileId)
+      ) {
+        let token = getGoogleDriveAccessToken();
+        if (!token) {
+          token = await handleDriveArchiveSignIn();
+        }
+        if (!token) {
+          setDriveArchiveError(
+            "Drive'daki kopyayı silmek için önce Google hesabınızla giriş yapmalısınız.",
+          );
+          return;
+        }
+        await deleteDriveArchiveEntry(token, entry);
+      }
+
+      if (entry.syncedToCloud && getCurrentGoogleDriveUser()?.uid) {
+        await deleteFirestoreArchiveEntry(entry.id);
+      }
+
+      if (archivePreviewVideo?.entry.id === entry.id) {
+        URL.revokeObjectURL(archivePreviewVideo.url);
+        setArchivePreviewVideo(null);
+      }
+      await deleteArchivedVideoRecord(entry.id);
+      setArchivedTopics((prev) => prev.filter((a) => a.id !== entry.id));
+      setArchiveStatusNote(
+        entry.syncedToDrive
+          ? `"${entry.videoTitle || entry.topic}" bulut arşivinden ve Google Drive'dan silindi.`
+          : entry.syncedToCloud
+            ? `"${entry.videoTitle || entry.topic}" bulut arşivinden silindi.`
+            : `"${entry.videoTitle || entry.topic}" arşivden çıkarıldı.`,
+      );
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setDriveArchiveError(
+        err instanceof Error
+          ? err.message
+          : "Video Google Drive'dan silinemedi.",
+      );
+    } finally {
+      setArchiveBusyEntryId(null);
+      setArchiveBusyAction(null);
     }
-    void deleteArchivedVideoRecord(entry.id);
-    setArchivedTopics((prev) => prev.filter((a) => a.id !== entry.id));
   };
 
   const handleDownloadSlidePng = async (slide: CarouselSlide) => {
@@ -4858,6 +5618,115 @@ export default function App() {
       );
     } finally {
       setIsDownloadingBatch(false);
+    }
+  };
+
+  const handleRegenerateSingleSceneText = async (sceneId: number) => {
+    const sceneIndex = scenes.findIndex((s) => s.id === sceneId);
+    if (sceneIndex < 0) return;
+
+    setScriptError(null);
+    setRewritingSceneIds((prev) => ({...prev, [sceneId]: true}));
+    try {
+      const res = await fetch('/api/regenerate-scene', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          topic: (topicInput.trim() || videoTitle.trim()).trim(),
+          category,
+          tone: `${selectedPreset.label} (${selectedPreset.toneTag})`,
+          hookStyle,
+          languageMode,
+          sceneIndex,
+          scenes: scenes.map((sc) => ({
+            id: sc.id,
+            title: sc.title,
+            voiceover: sc.voiceover,
+            caption: sc.caption,
+          })),
+        }),
+      });
+      const data = await parseApiJsonResponse<{
+        title?: string;
+        caption?: string;
+        captionSecondary?: string;
+        voiceover?: string;
+        carouselHeadline?: string;
+        carouselSummary?: string;
+        error?: string;
+      }>(res, 'Sahne yeniden yazılamadı.');
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Sahne yeniden yazılamadı.');
+      }
+
+      const nextLine = String(data.voiceover ?? data.caption ?? '').trim();
+      if (!nextLine) {
+        throw new Error('Sahne için boş metin döndü.');
+      }
+      const nextSecondary = String(data.captionSecondary ?? '').trim() || undefined;
+      const nextTitle = String(data.title ?? '').trim();
+      const nextCarouselHeadline = String(data.carouselHeadline ?? '').trim();
+      const nextCarouselSummary = String(data.carouselSummary ?? '').trim();
+
+      setScenes((prev) => {
+        let elapsedSec = 0;
+        return prev.map((s) => {
+          const updated =
+            s.id !== sceneId
+              ? s
+              : {
+                  ...s,
+                  title: nextTitle || s.title,
+                  caption: nextLine,
+                  voiceover: nextLine,
+                  captionSecondary: nextSecondary,
+                  carouselHeadline: nextCarouselHeadline || s.carouselHeadline,
+                  carouselSummary: nextCarouselSummary || s.carouselSummary,
+                };
+          const words = (updated.voiceover || updated.caption)
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean).length;
+          const dur =
+            words > 0
+              ? Math.max(5, Math.min(12, Math.round(words * 0.5)))
+              : updated.durationSec;
+          const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          elapsedSec += dur;
+          const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          return {
+            ...updated,
+            durationSec: dur,
+            timecode: `${startStr} – ${endStr}`,
+          };
+        });
+      });
+
+      if (sceneIndex === 0) {
+        setTopicHooks((prev) =>
+          prev
+            ? {
+                ...prev,
+                [hookStyle]: {
+                  caption: nextLine,
+                  captionSecondary: nextSecondary,
+                  voiceover: nextLine,
+                },
+              }
+            : prev,
+        );
+      }
+    } catch (error) {
+      setScriptError(
+        error instanceof Error ? error.message : 'Sahne yeniden yazılamadı.',
+      );
+    } finally {
+      setRewritingSceneIds((prev) => {
+        const next = {...prev};
+        delete next[sceneId];
+        return next;
+      });
     }
   };
 
@@ -5261,6 +6130,7 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <div
               data-testid="header-tts-quota"
               title={`Gemini günlük ses kotası: ${ttsQuota.remainingToday} kaldı (${ttsQuota.usedToday}/${ttsQuota.dailyLimit} kullanıldı)${elevenLabsQuotaText ? ` · ElevenLabs aylık kredi: ${elevenLabsStatus?.remaining ?? 0} kaldı` : ""}`}
@@ -6002,65 +6872,130 @@ export default function App() {
                               : 'Konuyu yazıp "Senaryo Taslağını Oluştur"a bas ya da sahneleri aşağıya kendin yaz.'}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          disabled={isGeneratingScriptOnly}
-                          onClick={() => void prepareScriptFromPage1(false)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 text-amber-800 ${
-                              isGeneratingScriptOnly ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span>
-                            {isGeneratingScriptOnly
-                              ? 'Senaryo Hazırlanıyor...'
-                              : 'Senaryo Taslağını Oluştur'}
-                          </span>
-                        </button>
-                        {(scriptSourceMode === 'write' ||
-                          (scriptSourceMode === 'file' &&
-                            Boolean(attachedScriptFile?.textContent))) && (
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={splitUserTextToFiveScenes}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap shrink-0"
+                            disabled={isGeneratingScriptOnly}
+                            onClick={() => void prepareScriptFromPage1(false)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                           >
-                            <FileText className="h-3.5 w-3.5 text-amber-800" />
-                            <span>Metnimi Kota Dışı 5 Sahneye Böl</span>
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 text-amber-800 ${
+                                isGeneratingScriptOnly ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>
+                              {isGeneratingScriptOnly
+                                ? 'Senaryo Hazırlanıyor...'
+                                : 'Senaryo Taslağını Oluştur'}
+                            </span>
                           </button>
-                        )}
+                          {scenes.some((sc) => sc.voiceover.trim()) &&
+                            (topicInput.trim() || videoTitle.trim()) && (
+                              <button
+                                type="button"
+                                disabled={isGeneratingScriptOnly}
+                                onClick={() =>
+                                  void prepareScriptFromPage1(false, {
+                                    forceNewAngle: true,
+                                  })
+                                }
+                                title="Aynı konu başlığını koruyarak bambaşka bir bakış açısıyla sıfırdan yeni metin üret"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#B8893A]/50 bg-[#B8893A]/10 px-3 py-1.5 text-xs font-semibold text-[#221F1C] hover:bg-[#B8893A]/20 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <Sparkles
+                                  className={`h-3.5 w-3.5 text-[#B8893A] ${
+                                    isGeneratingScriptOnly ? 'animate-pulse' : ''
+                                  }`}
+                                />
+                                <span>Farklı Açıdan Yeniden Yaz</span>
+                              </button>
+                            )}
+                          {(scriptSourceMode === 'write' ||
+                            (scriptSourceMode === 'file' &&
+                              Boolean(attachedScriptFile?.textContent))) && (
+                            <button
+                              type="button"
+                              onClick={splitUserTextToFiveScenes}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-amber-800" />
+                              <span>Metnimi Kota Dışı 5 Sahneye Böl</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="mt-3 space-y-2 max-h-56 overflow-y-auto pr-1">
-                        {scenes.map((sc) => (
-                          <div
-                            key={sc.id}
-                            className="rounded-lg border border-[#221F1C]/12 bg-white p-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-[#3D3832]">
-                              <span className="font-mono font-medium text-[#B8893A]">
-                                {sc.code} · {sc.title}
-                              </span>
-                              <span className="font-mono">{sc.timecode}</span>
+                        {scenes.map((sc) => {
+                          const isSceneRewriting = Boolean(
+                            rewritingSceneIds[sc.id],
+                          );
+                          return (
+                            <div
+                              key={sc.id}
+                              className="rounded-lg border border-[#221F1C]/12 bg-white p-2.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-[#3D3832]">
+                                <span className="font-mono font-medium text-[#B8893A] truncate">
+                                  {sc.code} · {sc.title}
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="font-mono">
+                                    {sc.timecode}
+                                  </span>
+                                  {scenes.some((item) =>
+                                    item.voiceover.trim(),
+                                  ) && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isSceneRewriting ||
+                                        isGeneratingScriptOnly
+                                      }
+                                      onClick={() =>
+                                        void handleRegenerateSingleSceneText(
+                                          sc.id,
+                                        )
+                                      }
+                                      title="Sadece bu sahneyi farklı bir cümleyle yeniden yaz"
+                                      className="inline-flex items-center gap-1 rounded border border-[#221F1C]/15 bg-[#FAF7F0] px-1.5 py-0.5 text-[10px] font-medium text-[#221F1C] hover:border-[#B8893A] hover:bg-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <RefreshCw
+                                        className={`h-2.5 w-2.5 text-[#B8893A] ${
+                                          isSceneRewriting ? 'animate-spin' : ''
+                                        }`}
+                                      />
+                                      <span>
+                                        {isSceneRewriting
+                                          ? 'Yazılıyor...'
+                                          : 'Yeniden Yaz'}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <label className="mt-1.5 block">
+                                <span className="sr-only">
+                                  {sc.code} ekran yazısı ve dış ses metni
+                                </span>
+                                <textarea
+                                  rows={2}
+                                  value={sc.voiceover || sc.caption}
+                                  onChange={(e) =>
+                                    updateSceneField(
+                                      sc.id,
+                                      'voiceover',
+                                      e.target.value,
+                                    )
+                                  }
+                                  aria-label={`${sc.code} senkron ekran ve dış ses metni`}
+                                  className="w-full rounded border border-[#221F1C]/15 bg-[#F5F0E6] px-2.5 py-1.5 text-xs leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
+                                />
+                              </label>
                             </div>
-                            <label className="mt-1.5 block">
-                              <span className="sr-only">
-                                {sc.code} ekran yazısı ve dış ses metni
-                              </span>
-                              <textarea
-                                rows={2}
-                                value={sc.voiceover || sc.caption}
-                                onChange={(e) =>
-                                  updateSceneField(sc.id, 'voiceover', e.target.value)
-                                }
-                                aria-label={`${sc.code} senkron ekran ve dış ses metni`}
-                                className="w-full rounded border border-[#221F1C]/15 bg-[#F5F0E6] px-2.5 py-1.5 text-xs leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
-                              />
-                            </label>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -7686,6 +8621,28 @@ export default function App() {
               >
                 {renderQuotaLines()}
               </span>
+              {(topicInput.trim() || videoTitle.trim()) && (
+                <button
+                  type="button"
+                  disabled={isGeneratingScriptOnly}
+                  onClick={() =>
+                    void prepareScriptFromPage1(false, {forceNewAngle: true})
+                  }
+                  title="Aynı konu başlığı için tüm sahneleri farklı bir bakış açısıyla yeniden yaz"
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#B8893A]/50 bg-[#B8893A]/10 px-3.5 py-2 text-xs font-medium text-[#221F1C] hover:bg-[#B8893A]/20 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Sparkles
+                    className={`h-3.5 w-3.5 text-[#B8893A] ${
+                      isGeneratingScriptOnly ? 'animate-pulse' : ''
+                    }`}
+                  />
+                  <span>
+                    {isGeneratingScriptOnly
+                      ? 'Yeniden Yazılıyor...'
+                      : 'Farklı Açıdan Yeniden Yaz'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isDownloadingBatch || scenes.length === 0}
@@ -7810,9 +8767,39 @@ export default function App() {
                       </h3>
 
                       <div className="mt-3 space-y-2">
-                        <label className="block">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-[#3D3832]">
                             Ekran Yazısı &amp; Dış Ses (Senkron)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={
+                              Boolean(rewritingSceneIds[scene.id]) ||
+                              isGeneratingScriptOnly
+                            }
+                            onClick={() =>
+                              void handleRegenerateSingleSceneText(scene.id)
+                            }
+                            title="Diğer sahneleri bozmadan sadece bu sahneyi yeniden yaz"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#B8893A]/45 bg-[#FAF7F0] px-2 py-0.5 text-[11px] font-medium text-[#221F1C] hover:border-[#B8893A] hover:bg-white disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          >
+                            <Sparkles
+                              className={`h-3 w-3 text-[#B8893A] ${
+                                rewritingSceneIds[scene.id]
+                                  ? 'animate-pulse'
+                                  : ''
+                              }`}
+                            />
+                            <span>
+                              {rewritingSceneIds[scene.id]
+                                ? 'Yeniden Yazılıyor...'
+                                : 'Bu Sahneyi Yeniden Yaz'}
+                            </span>
+                          </button>
+                        </div>
+                        <label className="block">
+                          <span className="sr-only">
+                            Ekran Yazısı ve Dış Ses (Senkron)
                           </span>
                           <textarea
                             rows={3}
@@ -7821,7 +8808,7 @@ export default function App() {
                             onChange={(e) =>
                               updateSceneField(scene.id, 'voiceover', e.target.value)
                             }
-                            className="mt-1 w-full rounded-lg border border-[#221F1C]/15 bg-[#F5F0E6] px-2.5 py-1.5 text-xs leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
+                            className="w-full rounded-lg border border-[#221F1C]/15 bg-[#F5F0E6] px-2.5 py-1.5 text-xs leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
                           />
                         </label>
                         {(languageMode === 'bilingual' ||
@@ -7857,7 +8844,11 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() =>
-                                void regenerateSingleSceneVoice(scene.id)
+                                void regenerateSingleSceneVoice(
+                                  scene.id,
+                                  undefined,
+                                  {forceRefresh: true},
+                                )
                               }
                               className="font-semibold text-amber-950 underline underline-offset-2 hover:text-stone-900 cursor-pointer"
                             >
@@ -7884,7 +8875,11 @@ export default function App() {
                             type="button"
                             disabled={isSceneUpdating || !scene.voiceover.trim()}
                             onClick={() =>
-                              void regenerateSingleSceneVoice(scene.id)
+                              void regenerateSingleSceneVoice(
+                                scene.id,
+                                undefined,
+                                {forceRefresh: true},
+                              )
                             }
                             aria-label={`${scene.code} sesini güncelle`}
                             className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-amber-700 hover:text-stone-950 disabled:opacity-50 cursor-pointer"
@@ -9267,7 +10262,7 @@ export default function App() {
         </section>
         )}
 
-        {/* Video Archive Tab (#arsiv) — View, Edit, Download, Remove */}
+        {/* Video Archive Tab (#arsiv) — View, Edit, Download, Remove & Google Drive Sync */}
         {activeTab === 'archive' && (
         <VideoArchiveSection
           entries={archivedTopics}
@@ -9275,6 +10270,28 @@ export default function App() {
           busyAction={archiveBusyAction}
           statusNote={archiveStatusNote}
           previewVideo={archivePreviewVideo}
+          driveUser={driveArchiveUser}
+          driveConnected={driveArchiveConnected}
+          driveArchiveFolderId={driveArchiveFolderId}
+          isDriveLoggingIn={isDriveArchiveLoggingIn}
+          isDriveSyncing={isDriveArchiveSyncing}
+          isUploadingAllToDrive={isUploadingAllArchiveToDrive}
+          driveError={driveArchiveError}
+          onDriveSignIn={() => {
+            void handleDriveArchiveSignIn();
+          }}
+          onDriveSignOut={() => {
+            void handleDriveArchiveSignOut();
+          }}
+          onDriveRefresh={() => {
+            void syncArchiveFromDrive();
+          }}
+          onUploadEntryToDrive={(entry) => {
+            void handleArchiveUploadToDrive(entry);
+          }}
+          onUploadAllLocalToDrive={() => {
+            void handleUploadAllLocalArchiveToDrive();
+          }}
           onClosePreview={() => {
             if (archivePreviewVideo?.url) {
               URL.revokeObjectURL(archivePreviewVideo.url);
@@ -9284,7 +10301,9 @@ export default function App() {
           onPreviewVideo={handleArchivePreview}
           onEditEntry={handleArchiveEdit}
           onDownloadEntry={handleArchiveDownload}
-          onRemoveEntry={handleArchiveRemove}
+          onRemoveEntry={(entry) => {
+            void handleArchiveRemove(entry);
+          }}
         />
         )}
 
@@ -9396,6 +10415,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

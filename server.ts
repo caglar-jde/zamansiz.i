@@ -64,8 +64,10 @@ import {
 import {
   ELEVENLABS_MODEL_ID,
   ELEVENLABS_OUTPUT_FORMAT,
+  ELEVENLABS_VOICE_SETTINGS,
   buildElevenLabsSceneText,
   describeElevenLabsError,
+  resolveElevenLabsLanguageCode,
   resolveElevenLabsVoice,
 } from './src/utils/elevenLabsTts.ts';
 import {
@@ -804,6 +806,8 @@ async function startServer() {
           | 'lino_woodcut'
           | 'cinematic_horizon';
         languageMode?: 'tr' | 'en' | 'bilingual';
+        forceNewAngle?: boolean;
+        previousDraftSummary?: string;
       };
 
       const topic = String(body.topic ?? '').trim();
@@ -811,6 +815,10 @@ async function startServer() {
       const fileBase64 = String(body.fileBase64 ?? '').trim();
       const fileMimeType = String(body.fileMimeType ?? '').trim();
       const fileName = String(body.fileName ?? '').trim();
+      const forceNewAngle = Boolean(body.forceNewAngle);
+      const previousDraftSummary = String(body.previousDraftSummary ?? '')
+        .trim()
+        .slice(0, 1200);
 
       if (!topic && !customScript && !fileBase64) {
         res.status(400).json({
@@ -852,10 +860,21 @@ async function startServer() {
           ? `Ekteki dosyadaki (${fileName || 'senaryo dosyası'}) metni/senaryoyu oku. İçeriğin özünü ve mesajını koruyarak tam olarak 5 sahnelik bir Reels/Shorts video kurgusuna böl.`
           : `Konu: "${topic}"`;
 
+      const freshAngleInstruction = forceNewAngle
+        ? [
+            'YENİ BAKIŞ AÇISI ZORUNLULUĞU (ÇOK ÖNEMLİ):',
+            'Kullanıcı bu konu başlığını beğendi ama önceki senaryo metnini beğenmedi. Aynı konuyu BAMBAŞKA bir açıdan, bambaşka bir somut imge ve metaforla, daha keskin, daha özgün ve daha derin bir duygusal kırılmayla sıfırdan yaz.',
+            previousDraftSummary
+              ? `AŞAĞIDAKİ ÖNCEKİ TASLAKTAKİ CÜMLELERİ, İMGELERİ VE ANLATIM YOLUNU ASLA TEKRARLAMA:\n${previousDraftSummary}`
+              : 'Klişe ilk akla gelen anlatımdan uzak dur; şaşırtıcı ama sade bir içsel yüzleşme kur.',
+          ].join('\n')
+        : '';
+
       const promptText = [
         'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında kısa dikey (Reels/Shorts) felsefe, psikoloji ve hayat dersi videoları yazan bir senaristsin.',
         sourceInstruction,
         topic && (customScript || fileBase64) ? `Başlık / Bağlam Notu: "${topic}"` : '',
+        freshAngleInstruction,
         `Kategori: ${category}`,
         `Anlatım Tonu: ${tone}`,
         hookInstruction,
@@ -1023,22 +1042,24 @@ async function startServer() {
         SCRIPT_CACHE_DIR,
         `${scriptCacheKey}.json`,
       );
-      let cachedScript = scriptCache.get(scriptCacheKey);
-      if (!cachedScript) {
-        try {
-          if (fs.existsSync(diskScriptPath)) {
-            cachedScript = JSON.parse(
-              fs.readFileSync(diskScriptPath, 'utf8'),
-            ) as Record<string, unknown>;
-            scriptCache.set(scriptCacheKey, cachedScript);
+      if (!forceNewAngle) {
+        let cachedScript = scriptCache.get(scriptCacheKey);
+        if (!cachedScript) {
+          try {
+            if (fs.existsSync(diskScriptPath)) {
+              cachedScript = JSON.parse(
+                fs.readFileSync(diskScriptPath, 'utf8'),
+              ) as Record<string, unknown>;
+              scriptCache.set(scriptCacheKey, cachedScript);
+            }
+          } catch {
+            // ignore disk read errors
           }
-        } catch {
-          // ignore disk read errors
         }
-      }
-      if (cachedScript) {
-        res.json(cachedScript);
-        return;
+        if (cachedScript) {
+          res.json(cachedScript);
+          return;
+        }
       }
 
       const response = await generateTextWithFallback(ai, {
@@ -1120,6 +1141,183 @@ async function startServer() {
       }
       res.status(500).json({
         error: `Senaryo üretilemedi: ${rawMsg}`,
+      });
+    }
+  });
+
+  app.post('/api/regenerate-scene', async (req, res) => {
+    try {
+      const {ai} = getClients();
+      const body = (req.body ?? {}) as {
+        topic?: string;
+        category?: string;
+        tone?: string;
+        hookStyle?: 'question' | 'philosopher_quote' | 'confrontation';
+        languageMode?: 'tr' | 'en' | 'bilingual';
+        sceneIndex?: number;
+        scenes?: Array<{
+          id?: number;
+          title?: string;
+          voiceover?: string;
+          caption?: string;
+        }>;
+      };
+
+      const topic = String(body.topic ?? '').trim();
+      const scenesList = Array.isArray(body.scenes) ? body.scenes : [];
+      const sceneIndex =
+        typeof body.sceneIndex === 'number' &&
+        Number.isInteger(body.sceneIndex) &&
+        body.sceneIndex >= 0 &&
+        body.sceneIndex < Math.max(1, scenesList.length)
+          ? body.sceneIndex
+          : -1;
+
+      if (sceneIndex < 0 || scenesList.length === 0) {
+        res.status(400).json({
+          error: 'Yeniden yazılacak geçerli bir sahne bulunamadı.',
+        });
+        return;
+      }
+
+      const category = String(body.category ?? 'hayat_dersi');
+      const tone = String(body.tone ?? 'melankolik ve düşündürücü');
+      const hookStyle = body.hookStyle ?? 'question';
+      const languageMode = body.languageMode ?? 'tr';
+      const targetScene = scenesList[sceneIndex] ?? {};
+      const previousLine = String(
+        targetScene.voiceover ?? targetScene.caption ?? '',
+      ).trim();
+
+      const languageInstruction =
+        languageMode === 'en'
+          ? 'Dil: title, caption, voiceover, carouselHeadline ve carouselSummary alanlarının tamamını akıcı, edebi İNGİLİZCE yaz. captionSecondary alanını boş string ("") bırak.'
+          : languageMode === 'bilingual'
+            ? 'Dil: title, caption, voiceover, carouselHeadline ve carouselSummary alanlarını doğal, edebi TÜRKÇE yaz; AYRICA captionSecondary alanına caption cümlesinin kısa, edebi İNGİLİZCE çevirisini yaz.'
+            : 'Dil: Tüm metinleri doğal, edebi TÜRKÇE yaz. captionSecondary alanını boş string ("") bırak.';
+
+      const roleRule =
+        sceneIndex === 0
+          ? hookStyle === 'philosopher_quote'
+            ? 'SAHNE 1 ROLÜ: Konuyla ve Sahne 2 ile doğrudan bağlantılı, ünlü bir filozof/düşünür alıntısıyla açılan keskin bir giriş kancası yaz.'
+            : hookStyle === 'confrontation'
+              ? 'SAHNE 1 ROLÜ: İlk 2 saniyede akışı durduran, izleyicinin konfor alanını sarsan sert ama empatik bir yüzleşme cümlesi yaz.'
+              : 'SAHNE 1 ROLÜ: İlk 2 saniyede akışı durduran, izleyiciyi hemen düşündüren güçlü bir soru cümlesi yaz.'
+          : sceneIndex === 1
+            ? 'SAHNE 2 ROLÜ: Sahne 1 ile Sahne 3 arasında köprü kuran; gizli bedeli ve içsel gerilimi açan sade ve vurucu bir sahne yaz.'
+            : sceneIndex === 2
+              ? 'SAHNE 3 ROLÜ: Maskeyi düşüren, dürüst ve çıplak yüzleşme anını anlatan keskin bir sahne yaz.'
+              : sceneIndex === 3
+                ? 'SAHNE 4 ROLÜ: Finalden bir önceki sessiz ama sarsıcı farkındalık eşiğini kuran bir sahne yaz.'
+                : 'SAHNE 5 (FİNAL VURUŞU — ÇOK ÖNEMLİ): Toplam 10–14 kelime olsun. Sıradan özet veya teselli YAZMA. İlk kısım 6–10 kelimelik sakin ve keskin bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, unutulmaz bir darbe gibi bitsin.';
+
+      const contextLines = scenesList
+        .map((sc, idx) => {
+          const line = String(sc.voiceover ?? sc.caption ?? '').trim() || '(boş)';
+          const marker = idx === sceneIndex ? ' <--- YENİDEN YAZILACAK HEDEF SAHNE' : '';
+          return `Sahne ${idx + 1} (${String(sc.title ?? '').trim() || `Sahne ${idx + 1}`}): ${line}${marker}`;
+        })
+        .join('\n');
+
+      const promptText = [
+        'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında kısa dikey felsefe ve hayat dersi videoları yazan bir senaristsin.',
+        topic ? `Video Konusu: "${topic}"` : '',
+        `Kategori: ${category}`,
+        `Anlatım Tonu: ${tone}`,
+        languageInstruction,
+        '',
+        'MEVCUT 5 SAHNELİK AKIŞ:',
+        contextLines,
+        '',
+        `GÖREV: SADECE Sahne ${sceneIndex + 1} metnini yeniden yaz. Diğer sahnelerin anlam akışına ve tonuna kusursuz bağlan.`,
+        roleRule,
+        previousLine
+          ? `ÖNCEKİ BEĞENİLMEYEN SAHNE METNİ: "${previousLine}" — Bu metindeki aynı cümle yapısını ve benzetmeyi ASLA tekrarlama; çok daha çarpıcı, özgün ve taze bir alternatif yaz.`
+          : '',
+        'ÜSLUP KURALLARI:',
+        TURKISH_LONG_VOWEL_PROMPT_RULE,
+        '- "caption" ve "voiceover" BİREBİR AYNI METİN olmak zorundadır.',
+        '- 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).',
+        '- SIFIR DOLGU: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... öğretildi", "... demektir" gibi dolgu girişleri YASAK.',
+        '- "title": Konuya ve yeni sahneye özgü 2–4 kelimelik edebi başlık (teknik etiket YAZMA).',
+        '- "carouselHeadline": 2–4 kelimelik keskin kart başlığı; "carouselSummary": 8–15 kelimelik, dış sesin kopyası olmayan tek nefeslik vurucu kart cümlesi.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await generateTextWithFallback(ai, {
+        contents: promptText,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: {type: Type.STRING},
+              caption: {type: Type.STRING},
+              captionSecondary: {type: Type.STRING},
+              voiceover: {type: Type.STRING},
+              carouselHeadline: {type: Type.STRING},
+              carouselSummary: {type: Type.STRING},
+            },
+            required: [
+              'title',
+              'caption',
+              'captionSecondary',
+              'voiceover',
+              'carouselHeadline',
+              'carouselSummary',
+            ],
+          },
+        },
+        useThinkingLow: true,
+        fallbackAttempts: 3,
+      });
+
+      const raw = (response.text ?? '').trim();
+      const parsed = extractJsonObject(raw);
+      if (!parsed) {
+        res.status(500).json({
+          error: 'Sahne yeniden yazılamadı. Lütfen tekrar deneyin.',
+        });
+        return;
+      }
+
+      const synced = String(parsed.voiceover ?? parsed.caption ?? '').trim();
+      if (!synced) {
+        res.status(500).json({
+          error: 'Sahne modeli boş metin döndürdü. Lütfen tekrar deneyin.',
+        });
+        return;
+      }
+
+      const normalized = applyTurkishLongVowelMarksDeep({
+        title: String(parsed.title ?? targetScene.title ?? '').trim(),
+        caption: synced,
+        captionSecondary: String(parsed.captionSecondary ?? '').trim(),
+        voiceover: synced,
+        carouselHeadline: String(parsed.carouselHeadline ?? '').trim(),
+        carouselSummary: String(parsed.carouselSummary ?? '').trim(),
+      });
+
+      res.json(normalized);
+    } catch (error) {
+      const rawMsg = getErrorMessage(error);
+      if (isDailyQuotaError(error)) {
+        res.status(429).json({
+          code: 'QUOTA_EXCEEDED',
+          error: 'Günlük Gemini metin kotası doldu. Metni kutudan doğrudan kendin düzenleyebilirsin.',
+        });
+        return;
+      }
+      if (isTransientError(error)) {
+        res.status(429).json({
+          code: 'TEMPORARY_OVERLOAD',
+          error: 'Yapay zekâ modelinde geçici yoğunluk var. Birkaç saniye bekleyip tekrar dene.',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: `Sahne yeniden yazılamadı: ${rawMsg}`,
       });
     }
   });
@@ -1586,22 +1784,25 @@ async function startServer() {
       segmentText: string,
       rateStr: string,
     ): Promise<Buffer> => {
-      const attemptSynthesis = async (voiceShortName: string): Promise<Buffer> => {
+      const safeSegmentText = segmentText.trim() || cleanFullText;
+      const attemptSynthesis = async (
+        voiceShortName: string,
+        outputFormat: OUTPUT_FORMAT,
+        useRate: string | null,
+      ): Promise<Buffer> => {
         const tts = new MsEdgeTTS();
         try {
-          await tts.setMetadata(
-            voiceShortName,
-            OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
+          await tts.setMetadata(voiceShortName, outputFormat);
+          const {audioStream} = tts.toStream(
+            safeSegmentText,
+            useRate ? {rate: useRate} : {},
           );
-          const {audioStream} = tts.toStream(segmentText, {
-            rate: rateStr,
-          });
 
           return await new Promise<Buffer>((resolve, reject) => {
             const chunks: Buffer[] = [];
             const timer = setTimeout(() => {
               reject(new Error('Neural TTS synthesis timed out.'));
-            }, 20000);
+            }, 18000);
 
             audioStream.on('data', (chunk: Buffer | Uint8Array) => {
               chunks.push(Buffer.from(chunk));
@@ -1629,15 +1830,65 @@ async function startServer() {
         }
       };
 
-      const candidates = [
-        profile.voice,
-        profile.voice,
-        profile.fallbackVoice,
+      const isFemaleVoice = /Emel|Ava|Emma|Thalita/i.test(profile.voice);
+      const guaranteedVoice =
+        language === 'en'
+          ? isFemaleVoice
+            ? 'en-US-AvaMultilingualNeural'
+            : 'en-US-AndrewMultilingualNeural'
+          : isFemaleVoice
+            ? 'tr-TR-EmelNeural'
+            : 'tr-TR-AhmetNeural';
+
+      const attempts: Array<{
+        voice: string;
+        format: OUTPUT_FORMAT;
+        rate: string | null;
+      }> = [
+        {
+          voice: profile.voice,
+          format: OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
+          rate: rateStr,
+        },
+        {
+          voice: profile.voice,
+          format: OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+          rate: rateStr,
+        },
+        {
+          voice: profile.voice,
+          format: OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+          rate: null,
+        },
       ];
+
+      if (profile.fallbackVoice && profile.fallbackVoice !== profile.voice) {
+        attempts.push({
+          voice: profile.fallbackVoice,
+          format: OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+          rate: rateStr,
+        });
+      }
+      if (
+        guaranteedVoice !== profile.voice &&
+        guaranteedVoice !== profile.fallbackVoice
+      ) {
+        attempts.push({
+          voice: guaranteedVoice,
+          format: OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+          rate: null,
+        });
+      }
+
       let lastErr: unknown = null;
-      for (let i = 0; i < candidates.length; i++) {
+      for (let i = 0; i < attempts.length; i++) {
+        const current = attempts[i];
         try {
-          return await attemptSynthesis(candidates[i]);
+          return await attemptSynthesis(
+            current.voice,
+            current.format,
+            current.rate,
+          );
         } catch (err) {
           lastErr = err;
           await new Promise((r) => setTimeout(r, 250 * (i + 1)));
@@ -1650,10 +1901,8 @@ async function startServer() {
     if (hasTwoPartSplit && clauseSplit) {
       const leadClean = sanitizeNeuralTtsText(clauseSplit.leadText);
       const whisperClean = sanitizeNeuralTtsText(clauseSplit.whisperText);
-      const [leadMp3, whisperMp3] = await Promise.all([
-        synthesizeRawMp3(leadClean, profile.rate),
-        synthesizeRawMp3(whisperClean, whisperRate),
-      ]);
+      const leadMp3 = await synthesizeRawMp3(leadClean, profile.rate);
+      const whisperMp3 = await synthesizeRawMp3(whisperClean, whisperRate);
       try {
         audioBuffer = await spliceNeuralLeadAndWhisperMp3(leadMp3, whisperMp3, 0.075);
       } catch (spliceErr) {
@@ -1691,22 +1940,32 @@ async function startServer() {
     profile: NeuralVoiceProfile,
     language: SpeechLanguage = 'tr',
   ): Promise<VoiceoverClip[]> {
-    // Synthesize in parallel (max 5 scenes -> finishes in ~1.2s total!)
-    return Promise.all(
-      validScenes.map(async (scene) => {
-        const clip = await synthesizeSingleNeuralClip(
-          scene.text,
-          profile,
-          language,
-          Boolean(scene.isFinalPunch),
-        );
-        return {
-          id: scene.id,
-          audioBase64: clip.audioBase64,
-          mimeType: clip.mimeType,
-        };
+    // Limit to 2 concurrent Edge TTS WebSockets to prevent mid-stream server drops
+    const results: VoiceoverClip[] = new Array(validScenes.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(2, validScenes.length);
+
+    await Promise.all(
+      Array.from({length: workerCount}, async () => {
+        while (nextIndex < validScenes.length) {
+          const currentIndex = nextIndex++;
+          const scene = validScenes[currentIndex];
+          const clip = await synthesizeSingleNeuralClip(
+            scene.text,
+            profile,
+            language,
+            Boolean(scene.isFinalPunch),
+          );
+          results[currentIndex] = {
+            id: scene.id,
+            audioBase64: clip.audioBase64,
+            mimeType: clip.mimeType,
+          };
+        }
       }),
     );
+
+    return results;
   }
 
   // ---- ElevenLabs (paid credits; never falls back to another engine) ----
@@ -1777,7 +2036,8 @@ async function startServer() {
         body: JSON.stringify({
           text,
           model_id: ELEVENLABS_MODEL_ID,
-          ...(language === 'tr' || language === 'en' ? {language_code: language} : {}),
+          language_code: resolveElevenLabsLanguageCode(language),
+          voice_settings: ELEVENLABS_VOICE_SETTINGS,
         }),
       },
     );
@@ -1812,6 +2072,8 @@ async function startServer() {
         isSamplePreview?: boolean;
         /** Only return an already-saved clip; never call Gemini (404 when not saved). */
         cacheOnly?: boolean;
+        /** Bypass disk/memory voice cache so explicit single-scene re-voicing gets a fresh take. */
+        forceRefresh?: boolean;
       };
 
       const scenes = body.scenes;
@@ -1932,7 +2194,9 @@ async function startServer() {
           );
           const hash = crypto
             .createHash('sha256')
-            .update(`eleven-v1|${ELEVENLABS_MODEL_ID}|${elVoice.voiceId}|${speechLanguage}|${requestText}`)
+            .update(
+              `eleven-v2|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}`,
+            )
             .digest('hex');
           const cachePath = path.join(
             body.isSamplePreview ? VOICE_SAMPLE_DIR : DISK_CACHE_DIR,
@@ -1940,7 +2204,10 @@ async function startServer() {
           );
           return {id: s.id, requestText, cachePath};
         });
-        const missing = elScenes.filter((s) => !fs.existsSync(s.cachePath));
+        const forceRefresh = Boolean(body.forceRefresh) && !body.cacheOnly;
+        const missing = forceRefresh
+          ? elScenes
+          : elScenes.filter((s) => !fs.existsSync(s.cachePath));
         if (missing.length > 0 && body.cacheOnly) {
           res.status(404).json({cached: false, quota: getTtsQuotaSnapshot()});
           return;
@@ -2665,8 +2932,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (
+            filePath.endsWith('index.html') ||
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('registerSW.js') ||
+            filePath.endsWith('manifest.webmanifest')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      }),
+    );
     app.get('/{*splat}', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

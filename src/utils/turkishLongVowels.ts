@@ -100,8 +100,32 @@ const COMPILED = RULES.map((rule) => {
   return {rule, re: new RegExp(`(?<![${LETTER}])(${letters})${after}`, 'g')};
 });
 
+const ACCIDENTAL_CIRCUMFLEX_FIXES: Array<{wrong: string; clean: string}> = [
+  {wrong: 'aynâ', clean: 'ayna'},
+  {wrong: 'insân', clean: 'insan'},
+  {wrong: 'zamân', clean: 'zaman'},
+  {wrong: 'hayât', clean: 'hayat'},
+  {wrong: 'dünyâ', clean: 'dünya'},
+  {wrong: 'rüyâ', clean: 'rüya'},
+  {wrong: 'sabâh', clean: 'sabah'},
+];
+
+const COMPILED_FIXES = ACCIDENTAL_CIRCUMFLEX_FIXES.map((fix) => {
+  const letters = fix.wrong
+    .split('')
+    .map((ch) => {
+      const up = ch.toLocaleUpperCase('tr-TR');
+      return up === ch ? escapeRegExp(ch) : `[${escapeRegExp(ch)}${escapeRegExp(up)}]`;
+    })
+    .join('');
+  return {clean: fix.clean, re: new RegExp(`(?<![${LETTER}])(${letters})`, 'g')};
+});
+
 export function applyTurkishLongVowelMarks(text: string): string {
   let out = String(text ?? '');
+  for (const {clean, re} of COMPILED_FIXES) {
+    out = out.replace(re, (m: string) => matchCase(m, clean));
+  }
   for (const {rule, re} of COMPILED) {
     out = out.replace(re, (m: string) => matchCase(m, rule.marked));
   }
@@ -110,7 +134,7 @@ export function applyTurkishLongVowelMarks(text: string): string {
 
 /** Instruction for the script writer (Gemini) so it marks long vowels itself. */
 export const TURKISH_LONG_VOWEL_PROMPT_RULE =
-  '- ŞAPKALI HARF (UZUN OKUNUŞ) — ÇOK ÖNEMLİ: Seslendirici kelimeyi yazıldığı gibi okur. Arapça/Farsça kökenli olup ünlüsü uzun ya da ince okunan kelimeleri şapkayla (â, î, û) yaz ki doğru telaffuz edilsin: fedâ, fedâkâr, vefâ, vedâ, elvedâ, cefâ, rızâ, bekâ, hâtıra, mâzi, fâni, nâdir, zâlim, şâir, âdil, duâ, mânâ, ebedî, ezelî, mânevî, mesâfe, hâlâ (henüz anlamında), hikâye, rüzgâr, kâğıt, dükkân, mekân, imkân(sız), kâinat, âşık, lâkin, hâlbuki, yegâne, mahkûm, sükût, sükûnet, şikâyet, kâbus, kâhin, âlem (dünya anlamında), hâl (durum anlamında). Şapkayı yalnızca bu tür uzun/ince okunan ünlülerde kullan; şapka gerektirmeyen sıradan kelimelere ekleme.';
+  '- ŞAPKALI HARF (UZUN OKUNUŞ) — ÇOK ÖNEMLİ: Seslendirici kelimeyi yazıldığı gibi okur. Arapça/Farsça kökenli olup ünlüsü uzun ya da ince okunan kelimeleri şapkayla (â, î, û) yaz ki doğru telaffuz edilsin: fedâ, fedâkâr, vefâ, vedâ, elvedâ, cefâ, rızâ, bekâ, hâtıra, mâzi, fâni, nâdir, zâlim, şâir, âdil, duâ, mânâ, ebedî, ezelî, mânevî, mesâfe, hâlâ (henüz anlamında), hikâye, rüzgâr, kâğıt, dükkân, mekân, imkân(sız), kâinat, âşık, lâkin, hâlbuki, yegâne, mahkûm, sükût, sükûnet, şikâyet, kâbus, kâhin, âlem (dünya anlamında), hâl (durum anlamında). Şapkayı yalnızca bu tür uzun/ince okunan ünlülerde kullan; ayna, zaman, insan, hayat, dünya, rüya gibi sıradan kelimelere ASLA şapka ekleme.';
 
 /**
  * Applies the marks to every string inside a JSON-like value, skipping keys whose

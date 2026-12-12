@@ -71,6 +71,100 @@ export interface ArchivedTopicEntry {
   hasVideoBlob?: boolean;
   hasSnapshot?: boolean;
   videoSizeBytes?: number;
+  syncedToCloud?: boolean;
+  syncedToDrive?: boolean;
+  driveFolderId?: string;
+  driveSnapshotFileId?: string;
+  driveVideoFileId?: string;
+  driveVideoWebViewLink?: string;
+}
+
+/**
+ * Strips ephemeral browser-session `blob:` audio URLs before persisting a
+ * snapshot to Google Drive, while keeping portable `data:` audio URLs intact.
+ */
+export function sanitizeSnapshotForCloud(
+  snapshot: ArchivedVideoSnapshot,
+): ArchivedVideoSnapshot {
+  if (!snapshot.sceneAudios) {
+    return snapshot;
+  }
+  const cleanAudios: Record<number, string> = {};
+  for (const [key, value] of Object.entries(snapshot.sceneAudios)) {
+    const id = Number(key);
+    if (!Number.isFinite(id) || typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.startsWith('blob:')) continue;
+    cleanAudios[id] = trimmed;
+  }
+  return {
+    ...snapshot,
+    sceneAudios: Object.keys(cleanAudios).length > 0 ? cleanAudios : undefined,
+  };
+}
+
+/**
+ * Merges browser-local archive entries with entries loaded from Firestore or
+ * Google Drive, deduplicating by entry id (or driveSnapshotFileId) and sorting
+ * newest-first.
+ */
+export function mergeLocalAndDriveArchiveEntries(
+  localEntries: ArchivedTopicEntry[],
+  remoteEntries: ArchivedTopicEntry[],
+): ArchivedTopicEntry[] {
+  const byId = new Map<string, ArchivedTopicEntry>();
+  const snapshotIdToEntryId = new Map<string, string>();
+
+  for (const local of localEntries) {
+    byId.set(local.id, local);
+    if (local.driveSnapshotFileId) {
+      snapshotIdToEntryId.set(local.driveSnapshotFileId, local.id);
+    }
+  }
+
+  for (const remote of remoteEntries) {
+    const matchedId =
+      byId.has(remote.id)
+        ? remote.id
+        : remote.driveSnapshotFileId
+          ? snapshotIdToEntryId.get(remote.driveSnapshotFileId)
+          : undefined;
+
+    if (matchedId) {
+      const existing = byId.get(matchedId)!;
+      byId.set(matchedId, {
+        ...existing,
+        ...remote,
+        id: matchedId,
+        topic: remote.topic || existing.topic,
+        videoTitle: remote.videoTitle || existing.videoTitle,
+        hasVideoBlob: Boolean(existing.hasVideoBlob),
+        hasSnapshot: Boolean(existing.hasSnapshot || remote.hasSnapshot),
+        videoSizeBytes: remote.videoSizeBytes || existing.videoSizeBytes,
+        syncedToCloud: Boolean(existing.syncedToCloud || remote.syncedToCloud),
+        syncedToDrive: Boolean(existing.syncedToDrive || remote.syncedToDrive),
+        driveFolderId: remote.driveFolderId || existing.driveFolderId,
+        driveSnapshotFileId:
+          remote.driveSnapshotFileId || existing.driveSnapshotFileId,
+        driveVideoFileId: remote.driveVideoFileId || existing.driveVideoFileId,
+        driveVideoWebViewLink:
+          remote.driveVideoWebViewLink || existing.driveVideoWebViewLink,
+      });
+    } else {
+      byId.set(remote.id, {
+        ...remote,
+      });
+      if (remote.driveSnapshotFileId) {
+        snapshotIdToEntryId.set(remote.driveSnapshotFileId, remote.id);
+      }
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const timeA = Date.parse(a.exportedAt) || 0;
+    const timeB = Date.parse(b.exportedAt) || 0;
+    return timeB - timeA;
+  });
 }
 
 const ARCHIVE_DB_NAME = 'zamansizi_video_archive_v1';

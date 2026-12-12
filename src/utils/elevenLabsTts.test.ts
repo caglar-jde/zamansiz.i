@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ELEVENLABS_VOICE_SETTINGS,
   buildElevenLabsSceneText,
   describeElevenLabsError,
   estimateElevenLabsCredits,
+  resolveElevenLabsLanguageCode,
   resolveElevenLabsVoice,
 } from './elevenLabsTts';
 
@@ -30,6 +32,14 @@ test('credit estimate counts spoken characters only', () => {
 test('unknown preset falls back to a premade male voice', () => {
   assert.equal(resolveElevenLabsVoice('nope').name, 'George');
   assert.equal(resolveElevenLabsVoice('eleven_george').name, 'George');
+});
+
+test('voice settings keep Turkish pronunciation stable and bilingual maps to tr', () => {
+  assert.ok(ELEVENLABS_VOICE_SETTINGS.stability >= 0.75 && ELEVENLABS_VOICE_SETTINGS.stability <= 1);
+  assert.ok(ELEVENLABS_VOICE_SETTINGS.similarity_boost >= 0 && ELEVENLABS_VOICE_SETTINGS.similarity_boost <= 1);
+  assert.equal(resolveElevenLabsLanguageCode('tr'), 'tr');
+  assert.equal(resolveElevenLabsLanguageCode('bilingual'), 'tr');
+  assert.equal(resolveElevenLabsLanguageCode('en'), 'en');
 });
 
 test('errors become short Turkish messages', () => {
